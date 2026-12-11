@@ -1,6 +1,7 @@
 import { type Renderer } from '../types'
 import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from './text'
+import { loadSanitizer } from '../sanitize'
 import { ensureStyles } from '../styles'
 
 /**
@@ -20,7 +21,7 @@ export const render: Renderer = async ({ container, bytes }) => {
 
   try {
     const { marked } = await import('marked')
-    const DOMPurify = (await import('dompurify')).default
+    const DOMPurify = await loadSanitizer()
     const rawHtml = await marked.parse(source, { gfm: true, breaks: false })
     article.innerHTML = DOMPurify.sanitize(rawHtml)
   } catch {

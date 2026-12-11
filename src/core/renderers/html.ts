@@ -1,5 +1,6 @@
 import { type Renderer } from '../types'
 import { decodeText } from './text'
+import { loadSanitizer } from '../sanitize'
 
 /**
  * HTML files are shown in a fully sandboxed iframe (no scripts, no
@@ -10,8 +11,7 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   let html = decodeText(bytes)
   if (options.html?.sanitize !== false) {
     try {
-      const DOMPurify = (await import('dompurify')).default
-      if (!DOMPurify.isSupported) throw new Error('DOMPurify is not supported in this environment')
+      const DOMPurify = await loadSanitizer()
       html = DOMPurify.sanitize(html, {
         WHOLE_DOCUMENT: true,
         FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select'],
