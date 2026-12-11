@@ -20,13 +20,19 @@ export function createTableSearchProvider(source: TableSource, table: VirtualTab
   let active = -1
   let query = ''
 
-  function cellNode(row: number, col: number): Text | undefined {
+  function cellEl(row: number, col: number): Element | undefined {
     const tr =
       row === -1
         ? table.el.querySelector('thead tr')
         : table.el.querySelector(`tbody tr[data-row="${row}"]`)
-    const cell = tr?.children[col]
-    const text = cell?.firstChild
+    // Cells under a horizontal merge aren't in the DOM, so children[col] would
+    // drift; every cell carries its real column index.
+    const key = String(col)
+    return tr ? Array.from(tr.children).find((c) => (c as HTMLElement).dataset.col === key) : undefined
+  }
+
+  function cellNode(row: number, col: number): Text | undefined {
+    const text = cellEl(row, col)?.firstChild
     return text && text.nodeType === Node.TEXT_NODE ? (text as Text) : undefined
   }
 
@@ -83,8 +89,8 @@ export function createTableSearchProvider(source: TableSource, table: VirtualTab
       active = i
       if (m.row >= 0) table.scrollToRow(m.row)
       apply()
-      const node = cellNode(m.row, m.col)
-      return { page: 1, element: node?.parentElement ?? undefined }
+      // The cell itself (its text may now be wrapped in a <mark>).
+      return { page: 1, element: (cellEl(m.row, m.col) as HTMLElement | undefined) ?? undefined }
     },
     clear() {
       highlighter.clear()

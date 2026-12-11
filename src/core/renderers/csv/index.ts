@@ -2,6 +2,7 @@ import { type Renderer } from '../../types'
 import { decodeText } from '../text'
 import { createVirtualTable, type TableSource } from '../../table/VirtualTable'
 import { createTableSearchProvider } from '../../table/search'
+import { tablePrintHtml } from '../../table/print'
 import { parseRows, sniffDelimiter } from './parser'
 
 export { parseDelimited, parseRows, sniffDelimiter } from './parser'
@@ -50,6 +51,10 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
     type: 'csv',
     meta: { type: 'csv', pageCount: 1, truncated },
     search: createTableSearchProvider(source, table),
+    getPrintHtml: () =>
+      tablePrintHtml(source, {
+        notice: truncated ? `Showing first ${truncated.rows.toLocaleString()} of ${truncated.total.toLocaleString()} rows` : undefined,
+      }),
     destroy() {
       table.destroy()
       container.replaceChildren()

@@ -1,11 +1,20 @@
 import { getInjectedCss, getStyleNonce } from '../styles'
+import { PRINT_TABLE_CSS } from '../table/print'
 import { resolveDocumentUrl, type DocumentBlobInput } from './download'
+
+/** Upper bound on waiting for images before printing anyway. */
+const IMAGE_WAIT_MS = 5000
 
 export interface PrintInput extends DocumentBlobInput {
   /** Element containing the rendered document (non-PDF formats). */
   host: HTMLElement | null
   /** Page elements, so hidden (paged-mode) pages can be included. */
   pages?: HTMLElement[]
+  /**
+   * Complete printable HTML from the renderer (`RenderResult.getPrintHtml`).
+   * When present it is printed instead of the host DOM.
+   */
+  printHtml?: string
   /** CSP nonce for the stylesheet injected into the print frame. */
   nonce?: string
 }
@@ -40,28 +49,75 @@ export function printDocument(input: PrintInput): void {
   }
 
   const { host, pages = [] } = input
-  if (!host) return
+  if (!host && input.printHtml == null) return
 
-  // In paged mode the non-current pages are `display:none` in the live view —
-  // reveal them just long enough to snapshot the HTML so PRINT gets every page,
-  // then restore. Reading innerHTML is synchronous, so there's no visible flash.
-  const hidden = pages.filter((el) => el.style.display === 'none')
-  hidden.forEach((el) => (el.style.display = ''))
-  const content = host.innerHTML
-  // Largest natural (zoom-independent) page width, so we can scale to fit paper.
-  const dpr = window.devicePixelRatio || 1
+  let content: string
   let naturalW = 0
-  for (const el of pages.length ? pages : [host]) {
-    const c = el.querySelector?.('canvas') as HTMLCanvasElement | null
-    const i = el.querySelector?.('img') as HTMLImageElement | null
-    const w =
-      (c && c.width / dpr) ||
-      (el.style?.width && parseFloat(el.style.width)) ||
-      (i && i.naturalWidth) ||
-      el.getBoundingClientRect().width
-    naturalW = Math.max(naturalW, w || 0)
+  if (input.printHtml != null) {
+    // Renderer-provided complete markup (virtualized tables): print that, not the DOM window.
+    content = input.printHtml
+  } else {
+    // Work on a clone so the live view is never touched (not even briefly).
+    const live = host!
+    const clone = live.cloneNode(true) as HTMLElement
+    // The clone has the same shape, so a path of child indexes finds a live node's twin.
+    const twin = (el: Element): Element | undefined => {
+      const path: number[] = []
+      for (let n: Element | null = el; n && n !== live; n = n.parentElement) {
+        if (!n.parentElement) return undefined
+        path.unshift(Array.prototype.indexOf.call(n.parentElement.children, n))
+      }
+      let out: Element | undefined = clone
+      for (const i of path) out = out?.children[i]
+      return out
+    }
+    // In paged mode the non-current pages are `display:none` in the live view:
+    // reveal them in the clone so PRINT gets every page.
+    for (const el of pages) {
+      if (el.style.display !== 'none') continue
+      const t = el === live ? clone : twin(el)
+      if (t instanceof HTMLElement) t.style.display = ''
+    }
+    // innerHTML doesn't carry canvas pixels: swap each canvas for an <img> of it.
+    const liveCanvases = Array.from(live.querySelectorAll('canvas'))
+    const cloneCanvases = Array.from(clone.querySelectorAll('canvas'))
+    liveCanvases.forEach((c, i) => {
+      const t = cloneCanvases[i]
+      if (!t || !c.width || !c.height) return
+      let url: string
+      try {
+        url = c.toDataURL()
+      } catch {
+        return // tainted canvas: leave it (prints blank) rather than fail the print
+      }
+      const img = document.createElement('img')
+      img.src = url
+      if (c.className) img.className = c.className
+      if (t.getAttribute('style')) img.setAttribute('style', t.getAttribute('style')!)
+      // Rendered CSS size: computed style (not transform-affected), else the canvas' own size.
+      const cs = getComputedStyle(c)
+      const w = parseFloat(cs.width)
+      const h = parseFloat(cs.height)
+      if (!img.style.width) img.style.width = `${w > 0 ? w : c.width}px`
+      if (!img.style.height) img.style.height = `${h > 0 ? h : c.height}px`
+      t.replaceWith(img)
+    })
+    content = clone.innerHTML
+    // Largest natural (zoom-independent) page width, so we can scale to fit paper.
+    // Measured on the live elements: hidden pages have no layout box, but their
+    // inline style.width (or canvas/image intrinsic size) is still readable.
+    const dpr = window.devicePixelRatio || 1
+    for (const el of pages.length ? pages : [live]) {
+      const c = el.querySelector?.('canvas') as HTMLCanvasElement | null
+      const i = el.querySelector?.('img') as HTMLImageElement | null
+      const w =
+        (c && c.width / dpr) ||
+        (el.style?.width && parseFloat(el.style.width)) ||
+        (i && i.naturalWidth) ||
+        el.getBoundingClientRect().width
+      naturalW = Math.max(naturalW, w || 0)
+    }
   }
-  hidden.forEach((el) => (el.style.display = 'none'))
 
   // Fit the widest page into the printable width (~A4 portrait minus margins).
   const fit = naturalW > 0 ? Math.min(1, 680 / naturalW) : 1
@@ -81,7 +137,7 @@ export function printDocument(input: PrintInput): void {
   const nonceAttr = nonce ? ` nonce="${nonce}"` : ''
   cw.document.open()
   cw.document.write(
-    `<!doctype html><html><head><meta charset="utf-8"><style${nonceAttr}>${styles}\n` +
+    `<!doctype html><html><head><meta charset="utf-8"><style${nonceAttr}>${styles}\n${PRINT_TABLE_CSS}\n` +
       // `@page{margin:0}` makes the browser drop its default header/footer
       // (date, URL, page number); body padding restores readable margins.
       `@page{margin:0}html,body{margin:0}` +
@@ -108,8 +164,29 @@ export function printDocument(input: PrintInput): void {
     }
     cleanup()
   }
+  // Images (canvas snapshots, slide media) may still be loading/decoding when
+  // `load` fires or the fallback timer elapses; printing earlier gives blanks.
+  const imagesReady = (): Promise<unknown> =>
+    Promise.all(
+      Array.from(cw.document.querySelectorAll('img'), (img) =>
+        img.complete
+          ? (img.decode?.() ?? Promise.resolve()).catch(() => undefined)
+          : new Promise<void>((resolve) => {
+              img.addEventListener('load', () => resolve(), { once: true })
+              img.addEventListener('error', () => resolve(), { once: true })
+            }),
+      ),
+    )
+  let started = false
+  const start = () => {
+    if (started) return
+    started = true
+    // Bounded wait: a stuck image must not block printing forever.
+    const cap = new Promise((r) => setTimeout(r, IMAGE_WAIT_MS))
+    Promise.race([Promise.resolve().then(imagesReady), cap]).then(fire, fire)
+  }
   cw.onafterprint = () => iframe.remove()
-  iframe.onload = fire
+  iframe.onload = start
   // Fallback in case `load` already fired before the handler was attached.
-  setTimeout(fire, 700)
+  setTimeout(start, 700)
 }
