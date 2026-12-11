@@ -28,6 +28,19 @@ describe('findMatches', () => {
     expect(findMatches(idx, 'cat', { wholeWord: true }).map((m) => m.start)).toEqual([0, 16])
   })
 
+  it('respects word boundaries for non-ASCII letters', () => {
+    // Accented, Cyrillic and Greek letters count as word characters.
+    expect(findMatches(buildIndex(['café cafés']), 'caf', { wholeWord: true })).toEqual([])
+    expect(findMatches(buildIndex(['café cafés']), 'café', { wholeWord: true }).map((m) => m.start)).toEqual([0])
+    expect(findMatches(buildIndex(['мир мирный']), 'мир', { wholeWord: true }).map((m) => m.start)).toEqual([0])
+    expect(findMatches(buildIndex(['ένα ένας']), 'ένα', { wholeWord: true }).map((m) => m.start)).toEqual([0])
+    // A decomposed accent (e + U+0301) belongs to its word.
+    expect(findMatches(buildIndex(['cafe\u0301 cafe']), 'cafe', { wholeWord: true }).map((m) => m.start)).toEqual([6])
+    // Letters outside the BMP (surrogate pairs) belong to their word.
+    expect(findMatches(buildIndex(['a\u{1D4D0} a']), 'a', { wholeWord: true }).map((m) => m.start)).toEqual([4])
+    expect(findMatches(buildIndex(['\u{1D4D0}a a']), 'a', { wholeWord: true }).map((m) => m.start)).toEqual([4])
+  })
+
   it('returns nothing for an empty or whitespace-only query', () => {
     const idx = buildIndex(['anything'])
     expect(findMatches(idx, '')).toEqual([])

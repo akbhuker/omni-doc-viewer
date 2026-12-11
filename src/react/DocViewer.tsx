@@ -3,6 +3,7 @@
 import {
   forwardRef,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -158,6 +159,12 @@ export interface ViewerHandle
     | 'getState'
     | 'subscribe'
   > {
+  /**
+   * Toggle fullscreen on the viewer's root element. No-op without
+   * `pagination` or when the browser can't do it; a refused request (no user
+   * gesture, permissions policy) is swallowed.
+   */
+  toggleFullscreen(): Promise<void>
   /** The underlying framework-agnostic controller (null before mount). */
   getController(): ViewerController | null
   /** The root element (null before mount). */
@@ -281,7 +288,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
         setRotation: (r) => c()?.setRotation(r),
         setViewMode: (m) => c()?.setViewMode(m),
         toggleViewMode: () => c()?.toggleViewMode(),
-        search: (q) => c()?.search(q) ?? Promise.resolve(0),
+        search: (q, o) => c()?.search(q, o) ?? Promise.resolve(0),
         findNext: () => c()?.findNext() ?? Promise.resolve(),
         findPrev: () => c()?.findPrev() ?? Promise.resolve(),
         clearSearch: () => c()?.clearSearch(),
@@ -289,15 +296,34 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
         download: (name) => c()?.download(name),
         getState: () => c()?.getState() ?? idle(),
         subscribe: (l) => c()?.subscribe(l) ?? (() => {}),
+        toggleFullscreen: async () => {
+          const root = rootRef.current
+          if (!pagination || !root || !document.fullscreenEnabled) return
+          try {
+            if (document.fullscreenElement === root) await document.exitFullscreen()
+            else await root.requestFullscreen()
+          } catch {
+            /* refused (no user gesture, permissions policy): leave the layout as is */
+          }
+        },
         getController: c,
         getElement: () => rootRef.current,
       }
-  }, [controllerRef, initialViewMode])
+  }, [controllerRef, initialViewMode, pagination])
   useImperativeHandle(ref, () => handle, [handle])
+
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(!!rootRef.current && document.fullscreenElement === rootRef.current)
+    document.addEventListener('fullscreenchange', onChange)
+    return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [])
 
   const status = state.status === 'idle' ? 'loading' : state.status
   const showToolbar = toolbar ?? pagination
   const caps = state.capabilities
+  // Only ever true after a client-side load, so server and hydration markup agree.
+  const canFullscreen = status === 'loaded' && !!document.fullscreenEnabled
   const showPassword = !!pwRequest && status === 'loading'
   // Controls that make no sense for this document are hidden; explicit
   // `toolbarItems` can only hide more, never show unsupported ones.
@@ -309,6 +335,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
           viewMode: caps.paged && toolbarItems?.viewMode !== false,
           zoom: caps.zoom && toolbarItems?.zoom !== false,
           fitWidth: caps.zoom && toolbarItems?.fitWidth !== false,
+          fitPage: caps.zoom && toolbarItems?.fitPage !== false,
           print: caps.print && toolbarItems?.print !== false,
         }
       : { ...toolbarItems }
@@ -401,9 +428,12 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
       onZoomOut={() => controllerRef.current?.zoomOut()}
       onZoomReset={() => controllerRef.current?.resetZoom()}
       onFitWidth={() => controllerRef.current?.fitWidth()}
+      onFitPage={() => controllerRef.current?.fitPage()}
       onDownload={() => controllerRef.current?.download()}
       onPrint={() => controllerRef.current?.print()}
       onToggleMode={() => controllerRef.current?.toggleViewMode()}
+      onFullscreen={canFullscreen ? () => void handle.toggleFullscreen() : undefined}
+      fullscreen={isFullscreen}
       onRotate={state.capabilities.rotate ? () => controllerRef.current?.rotate() : undefined}
       onSearch={canSearch ? () => (searchOpen ? closeSearch() : setSearchOpen(true)) : undefined}
       searchOpen={searchOpen}
@@ -442,6 +472,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
         <SearchBar
           state={state.search}
           onQuery={(q) => void controllerRef.current?.search(q)}
+          onOptionsChange={(o, q) => void controllerRef.current?.search(q, o)}
           onNext={() => void controllerRef.current?.findNext()}
           onPrev={() => void controllerRef.current?.findPrev()}
           onClose={closeSearch}
@@ -451,6 +482,8 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
             previousMatch: t.previousMatch,
             close: t.closeSearch,
             noMatches: t.noMatches,
+            matchCase: t.matchCase,
+            wholeWord: t.wholeWord,
             matches: t.matches,
           }}
         />
@@ -473,6 +506,29 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
               setSearchOpen(true)
               return
             }
+            // Typing in a field inside the document is not a shortcut.
+            if (isTypingTarget(e.target)) return
+            const mod = e.ctrlKey || e.metaKey
+            const consume = () => {
+              e.preventDefault()
+              e.stopPropagation()
+            }
+            if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
+              // Print just the document; otherwise leave the browser's page print.
+              if (caps.print && toolbarItems?.print !== false) {
+                consume()
+                if (!e.repeat) controllerRef.current?.print()
+              }
+              return
+            }
+            if (!mod && !e.altKey && !e.shiftKey && e.key === 'f') {
+              if (canFullscreen && toolbarItems?.fullscreen !== false) {
+                consume()
+                if (!e.repeat) void handle.toggleFullscreen()
+              }
+              return
+            }
+            if (mod && ['+', '=', '-', '0'].includes(e.key) && toolbarItems?.zoom === false) return
             if (controllerRef.current?.handleKeyDown(e.nativeEvent)) e.stopPropagation()
           }}
           className="odv-pg-stage"
@@ -485,6 +541,16 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     </div>
   )
 })
+
+/** True for a form field or contenteditable element, where keys are for typing. */
+function isTypingTarget(target: EventTarget): boolean {
+  const el = target as HTMLElement
+  return (
+    el.isContentEditable ||
+    el.contentEditable === 'true' ||
+    ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)
+  )
+}
 
 function DefaultLoading({ progress, labels }: { progress?: LoadProgress; labels: DocViewerLabels }): ReactElement {
   const pct =

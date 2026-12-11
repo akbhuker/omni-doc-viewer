@@ -45,6 +45,8 @@ export const TOOLBAR_CSS = `
   font:500 13px/1 inherit;color:var(--odv-fg,#1d1d1f);background:var(--odv-input-bg,#fff);outline:none;box-sizing:border-box;
   transition:border-color .12s,box-shadow .12s}
 .odv-sb-input:focus{border-color:var(--odv-accent,#3b82f6);box-shadow:0 0 0 3px var(--odv-accent-ring,rgba(59,130,246,.18))}
+.odv-sb-toggle{font:700 12px/1 inherit;letter-spacing:-.02em}
+.odv-sb-word{padding:1px 3px;border:1px solid currentColor;border-radius:3px;font-weight:600}
 .odv-sb-count{min-width:56px;text-align:center;color:var(--odv-fg-muted,#6b6b70);font-variant-numeric:tabular-nums;white-space:nowrap}
 .odv-sb-count.is-empty{color:var(--odv-error,#b00020)}
 .odv-pw{display:flex;flex-direction:column;gap:10px;max-width:360px;padding:20px 22px;border-radius:10px;
@@ -74,6 +76,8 @@ export const TOOLBAR_CSS = `
    so zoomed pages overflow this box and scroll instead of being shrunk to fit. */
 .odv-pg-stage .pptx-preview-slide-wrapper,.odv-pg-stage .odv-pdf-page,.odv-pg-stage section{
   box-shadow:var(--odv-page-shadow,0 1px 3px rgba(0,0,0,.12),0 6px 16px rgba(0,0,0,.06))!important}
+.odv-pg-root:fullscreen{border-radius:0!important;border:0}
+.odv-pg-root:fullscreen>.odv-pg-body{height:auto!important}
 .odv-pg-root{border:1px solid var(--odv-border,#e6e6e9);background:var(--odv-toolbar-bg,#fff);color:var(--odv-fg,#1d1d1f)}
 .odv-loading{padding:16px;color:var(--odv-fg-muted,#666);font-family:var(--odv-font,system-ui,sans-serif)}
 .odv-error{padding:16px;color:var(--odv-error,#b00020);font-family:var(--odv-font,system-ui,sans-serif);white-space:pre-wrap}

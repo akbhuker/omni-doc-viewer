@@ -1,5 +1,5 @@
 import { renderDocument } from '../render'
-import { type DocSource, type RenderResult } from '../types'
+import { type DocSource, type RenderResult, type SearchOptions } from '../types'
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from './constants'
 import { downloadDocument } from './download'
 import { printDocument } from './print'
@@ -13,7 +13,7 @@ import type {
   ViewerState,
 } from './types'
 
-const IDLE_SEARCH = { query: '', status: 'idle', total: 0, current: 0 } as const
+const IDLE_SEARCH = { query: '', status: 'idle', total: 0, current: 0, caseSensitive: false, wholeWord: false } as const
 const NO_CAPABILITIES = { paged: false, zoom: false, print: false, rotate: false, search: false, thumbnails: false, rescale: false } as const
 /** Stage padding (px per side pair) subtracted when fitting to the scroller. */
 const STAGE_PADDING = 36
@@ -95,6 +95,12 @@ export function createViewer(options: ViewerOptions): ViewerController {
   const RESCALE_DEBOUNCE_MS = 150
 
   const state = () => store.get()
+  /** An idle search that keeps the match-case / whole-word toggles. */
+  const idleSearch = (): ViewerState['search'] => ({
+    ...IDLE_SEARCH,
+    caseSensitive: state().search.caseSensitive,
+    wholeWord: state().search.wholeWord,
+  })
   const clampZoom = (z: number) => Math.min(maxZoom, Math.max(minZoom, +z.toFixed(2)))
 
   // --- DOM application -----------------------------------------------------
@@ -246,7 +252,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
       page: 1,
       pageCount: 1,
       progress: undefined,
-      search: { ...IDLE_SEARCH },
+      search: idleSearch(),
       capabilities: { ...NO_CAPABILITIES },
       type: overrides?.type ?? options.type,
       meta: undefined,
@@ -543,17 +549,19 @@ export function createViewer(options: ViewerOptions): ViewerController {
     scrollToTarget(element)
   }
 
-  async function search(query: string): Promise<number> {
+  async function search(query: string, options?: Pick<SearchOptions, 'caseSensitive' | 'wholeWord'>): Promise<number> {
     const provider = result?.search
     const run = ++searchRun
+    const caseSensitive = options?.caseSensitive ?? state().search.caseSensitive
+    const wholeWord = options?.wholeWord ?? state().search.wholeWord
     if (!provider) {
-      store.set({ search: { query, status: 'done', total: 0, current: 0 } })
+      store.set({ search: { query, status: 'done', total: 0, current: 0, caseSensitive, wholeWord } })
       return 0
     }
-    store.set({ search: { query, status: 'searching', total: 0, current: 0 } })
-    const r = await provider.search(query)
+    store.set({ search: { query, status: 'searching', total: 0, current: 0, caseSensitive, wholeWord } })
+    const r = await provider.search(query, { caseSensitive, wholeWord })
     if (run !== searchRun) return r.total
-    store.set({ search: { query, status: 'done', total: r.total, current: r.total ? 1 : 0 } })
+    store.set({ search: { query, status: 'done', total: r.total, current: r.total ? 1 : 0, caseSensitive, wholeWord } })
     if (r.total) await selectMatch(0)
     return r.total
   }
@@ -611,7 +619,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
     clearSearch() {
       searchRun++
       result?.search?.clear()
-      store.set({ search: { ...IDLE_SEARCH } })
+      store.set({ search: idleSearch() })
     },
 
     print() {
@@ -635,6 +643,18 @@ export function createViewer(options: ViewerOptions): ViewerController {
     },
 
     handleKeyDown(e) {
+      if (e.ctrlKey || e.metaKey) {
+        // Ctrl/Cmd + / = zoom in, - out, 0 reset; everything else is the browser's.
+        if (e.altKey || !state().capabilities.zoom) return false
+        if (e.key === '+' || e.key === '=') controller.zoomIn()
+        else if (e.key === '-') controller.zoomOut()
+        else if (e.key === '0') controller.resetZoom()
+        else return false
+        e.preventDefault()
+        return true
+      }
+      // Alt+←/→ is browser history; never steal it.
+      if (e.altKey) return false
       const total = state().pageCount
       let handled = true
       if (e.key === 'ArrowRight' || e.key === 'PageDown') goToPage(state().page + 1)
