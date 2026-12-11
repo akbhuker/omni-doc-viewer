@@ -1,4 +1,12 @@
-import { type AnyDocType, type DocType, UnsupportedFormatError, FormatDetectionError } from './types'
+import {
+  type AnyDocType,
+  type DocType,
+  UnsupportedFormatError,
+  FormatDetectionError,
+  RenderError,
+} from './types'
+import { decodeText } from './encoding'
+import { isEncryptedOfficePackage, isOle, oleHasStream } from './ole'
 import { docTypeFromMime } from './mime'
 import { detectionRegistry, type DetectionRegistry } from './registry'
 
@@ -97,9 +105,9 @@ function startsWith(bytes: Uint8Array, sig: number[]): boolean {
 
 /**
  * Find an ASCII marker within the first `limit` bytes of a buffer.
- * Used to peek at uncompressed local-file-header names inside a zip, and at
- * OLE stream names — both of which appear as plain ASCII (or UTF-16) in the
- * raw bytes, so we can disambiguate without unzipping/parsing the container.
+ * Used to peek at uncompressed local-file-header names inside a zip, which
+ * appear as plain ASCII in the raw bytes, so we can disambiguate without
+ * unzipping. (OLE stream names are UTF-16; see ole.ts.)
  */
 function containsAscii(bytes: Uint8Array, marker: string, limit = 8192): boolean {
   const end = Math.min(bytes.length, limit)
@@ -118,22 +126,14 @@ function containsAscii(bytes: Uint8Array, marker: string, limit = 8192): boolean
   return false
 }
 
-// OLE stream names are stored as UTF-16LE in the directory; check that too.
-function containsUtf16(bytes: Uint8Array, marker: string, limit = 8192): boolean {
-  const end = Math.min(bytes.length, limit)
-  const code0 = marker.charCodeAt(0)
-  for (let i = 0; i <= end - marker.length * 2; i++) {
-    if (bytes[i] !== code0 || bytes[i + 1] !== 0) continue
-    let hit = true
-    for (let j = 1; j < marker.length; j++) {
-      if (bytes[i + j * 2] !== marker.charCodeAt(j) || bytes[i + j * 2 + 1] !== 0) {
-        hit = false
-        break
-      }
-    }
-    if (hit) return true
-  }
-  return false
+/** Error for password-protected OOXML (an encrypted OLE wrapper). */
+export function encryptedOfficeError(format?: AnyDocType): RenderError {
+  return new RenderError(
+    'This Office document is password-protected and cannot be opened in the browser. ' +
+      'Remove the password and try again.',
+    'OFFICE_ENCRYPTED',
+    format,
+  )
 }
 
 /**
@@ -170,12 +170,8 @@ export function detectFromBytes(bytes: Uint8Array): DocType | undefined {
   if (bytes.length > 1 && bytes[0] === 0xff && (bytes[1]! & 0xe6) === 0xe2) return 'audio' // MPEG frame sync
   if (startsWith(bytes, [0x66, 0x4c, 0x61, 0x43])) return 'audio' // fLaC
 
-  // SVG is XML text — sniff the opening tag.
-  if (containsAscii(bytes, '<svg', 1024) || containsAscii(bytes, '<?xml', 64)) {
-    if (containsAscii(bytes, '<svg', 4096)) return 'image'
-    if (containsAscii(bytes, '<?xml', 64)) return 'code' // generic XML
-  }
-
+  // Container signatures come before the SVG/XML text sniff: an uncompressed
+  // zip (SheetJS default) has '<?xml' inside its first 64 bytes.
   // ZIP-based OOXML: "PK\x03\x04" (also empty/spanned archives PK\x05\x06 / PK\x07\x08)
   const isZip =
     startsWith(bytes, [0x50, 0x4b, 0x03, 0x04]) ||
@@ -191,9 +187,10 @@ export function detectFromBytes(bytes: Uint8Array): DocType | undefined {
   }
 
   // OLE Compound File: legacy Office binary formats
-  if (startsWith(bytes, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])) {
+  if (isOle(bytes)) {
+    if (isEncryptedOfficePackage(bytes)) throw encryptedOfficeError()
     for (const { marker, type } of OLE_STREAM_MARKERS) {
-      if (containsUtf16(bytes, marker) || containsAscii(bytes, marker)) {
+      if (oleHasStream(bytes, marker)) {
         if (type === 'doc' || type === 'ppt') {
           throw new UnsupportedFormatError(
             `Legacy binary .${type} files (pre-2007 OLE format) cannot be rendered client-side. ` +
@@ -212,10 +209,16 @@ export function detectFromBytes(bytes: Uint8Array): DocType | undefined {
     )
   }
 
-  // Last resort: if it has no binary signature and looks like UTF-8 text
-  // (no NUL bytes in the first chunk), treat it as html / json / plain text.
-  if (looksLikeText(bytes)) {
-    const head = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, 2048)).trimStart()
+  // SVG is XML text — sniff the opening tag.
+  if (containsAscii(bytes, '<svg', 1024) || containsAscii(bytes, '<?xml', 64)) {
+    if (containsAscii(bytes, '<svg', 4096)) return 'image'
+    if (containsAscii(bytes, '<?xml', 64)) return 'code' // generic XML
+  }
+
+  // Last resort: if it has no binary signature and looks like text (no NUL
+  // bytes in the first chunk, or a UTF-16 BOM), treat it as html / json / text.
+  if (hasUtf16Bom(bytes) || looksLikeText(bytes)) {
+    const head = decodeText(bytes.subarray(0, 2048)).trimStart()
     if (/^(<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>])/i.test(head)) return 'html'
     const first = head[0]
     if ((first === '{' || first === '[') && looksLikeJson(bytes)) return 'json'
@@ -229,11 +232,15 @@ export function detectFromBytes(bytes: Uint8Array): DocType | undefined {
 function looksLikeJson(bytes: Uint8Array, limit = 5 * 1024 * 1024): boolean {
   if (bytes.length > limit) return false
   try {
-    JSON.parse(new TextDecoder('utf-8', { fatal: false }).decode(bytes))
+    JSON.parse(decodeText(bytes))
     return true
   } catch {
     return false
   }
+}
+
+function hasUtf16Bom(bytes: Uint8Array): boolean {
+  return bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))
 }
 
 /** Heuristic: the first chunk is non-empty and contains no NUL/control noise. */

@@ -4,7 +4,9 @@ import {
   detectFromBytes,
   detectFromExtension,
 } from '../../src/core/detect'
-import { UnsupportedFormatError, FormatDetectionError } from '../../src/core/types'
+import { UnsupportedFormatError, FormatDetectionError, RenderError } from '../../src/core/types'
+import * as XLSX from '@e965/xlsx'
+import { buildOle } from './_ole-fixture'
 
 function ascii(s: string): number[] {
   return [...s].map((c) => c.charCodeAt(0))
@@ -127,5 +129,69 @@ describe('detect (priority: override > extension > bytes)', () => {
 
   it('throws FormatDetectionError when nothing matches', () => {
     expect(() => detect({ bytes: buf([1, 2, 3, 4]) })).toThrow(FormatDetectionError)
+  })
+})
+
+describe('detectFromBytes: container signatures win over text sniffing', () => {
+  for (const compression of [true, false]) {
+    it(`detects a real XLSX.write output as xlsx (compression: ${compression})`, () => {
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['a', 'b'], [1, 2]]), 'S')
+      const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx', compression }) as ArrayBuffer
+      expect(detectFromBytes(new Uint8Array(out))).toBe('xlsx')
+    })
+  }
+
+  it('does not mistake an OLE file containing "<?xml" for xml', () => {
+    const ole = buildOle({ streams: ['Workbook'] })
+    ole.set([...'<?xml'].map((c) => c.charCodeAt(0)), 20)
+    expect(detectFromBytes(ole)).toBe('xlsx')
+  })
+
+  it('still detects plain svg and xml text', () => {
+    expect(detectFromBytes(buf(ascii('<svg xmlns="http://www.w3.org/2000/svg"></svg>')))).toBe('image')
+    expect(detectFromBytes(buf(ascii('<?xml version="1.0"?><a/>')))).toBe('code')
+  })
+})
+
+describe('detectFromBytes: OLE directory scan and encryption', () => {
+  it('finds legacy streams whose directory lies beyond 8 KB', () => {
+    expect(detectFromBytes(buildOle({ streams: ['Workbook'], dirSector: 40 }))).toBe('xlsx')
+    expect(() => detectFromBytes(buildOle({ streams: ['WordDocument'], dirSector: 40 }))).toThrow(
+      UnsupportedFormatError,
+    )
+  })
+
+  for (const dirSector of [0, 40]) {
+    it(`throws OFFICE_ENCRYPTED for password-protected packages (dirSector ${dirSector})`, () => {
+      const bytes = buildOle({ streams: ['EncryptionInfo', 'EncryptedPackage'], dirSector })
+      let err: unknown
+      try {
+        detectFromBytes(bytes)
+      } catch (e) {
+        err = e
+      }
+      expect(err).toBeInstanceOf(RenderError)
+      expect((err as RenderError).code).toBe('OFFICE_ENCRYPTED')
+      expect((err as RenderError).message).toMatch(/password-protected/)
+    })
+  }
+
+  it('still reports unidentifiable OLE as unsupported', () => {
+    expect(() => detectFromBytes(buildOle({ streams: ['Mystery'] }))).toThrow(UnsupportedFormatError)
+  })
+})
+
+describe('detectFromBytes: UTF-16 text', () => {
+  const u16 = (s: string, bom: number[]) => buf(bom, utf16le(s))
+  it('treats UTF-16 text with a BOM as text', () => {
+    expect(detectFromBytes(u16('hello,world\n1,2\n', [0xff, 0xfe]))).toBe('text')
+    expect(
+      detectFromBytes(buf([0xfe, 0xff], [...'hi'].flatMap((c) => [0, c.charCodeAt(0)]))),
+    ).toBe('text')
+  })
+  it('sniffs html and json inside UTF-16 text', () => {
+    expect(detectFromBytes(u16('<!DOCTYPE html><html></html>', [0xff, 0xfe]))).toBe('html')
+    expect(detectFromBytes(u16('{"a": 1}', [0xff, 0xfe]))).toBe('json')
   })
 })

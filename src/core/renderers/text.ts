@@ -1,11 +1,8 @@
 import { type Renderer } from '../types'
 import { createDomSearchProvider } from '../search/dom'
+import { decodeText } from '../encoding'
 
-/** Decode bytes as UTF-8, tolerating a BOM and invalid sequences. */
-export function decodeText(bytes: Uint8Array): string {
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
-  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
-}
+export { decodeText }
 
 /**
  * Render a plain-text document inside a `<pre>` — selectable, copyable and
