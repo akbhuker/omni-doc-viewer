@@ -295,11 +295,11 @@ write the changelog. Every commit must follow
 
 | Type | Use for | Version bump |
 |---|---|---|
-| `fix` | bug fixes | patch (0.1.3 → 0.1.4) |
-| `feat` | new user-facing features | minor (0.1.3 → 0.2.0) |
+| `fix` | bug fixes | patch (0.2.0 → 0.2.1) |
+| `feat` | new user-facing features | patch while we're pre-1.0 (0.2.0 → 0.2.1), minor after that |
 | `perf` | performance improvements | patch |
 | `docs`, `test`, `refactor`, `chore`, `build`, `ci`, `style`, `revert` | everything else | none |
-| any type with `!` or a `BREAKING CHANGE:` footer | incompatible changes | major (or minor while we're pre-1.0) |
+| any type with `!` or a `BREAKING CHANGE:` footer | incompatible changes | minor while we're pre-1.0 (0.2.0 → 0.3.0), major after that |
 
 Scopes we use: `pdf`, `docx`, `xlsx`, `pptx`, `csv`, `markdown`, `image`, `text`,
 `core`, `react`, `demo`, `deps`.
@@ -311,7 +311,7 @@ fix(pdf): fall back to a CDN worker when the bundled worker URL 404s
 feat(react): expose docx rendering options as a prop
 perf(csv): virtualize rows so 100k-line files stay responsive
 docs: explain how to pass auth headers for signed URLs
-chore(deps): bump dompurify to 3.4.14
+chore(deps): bump dompurify to 3.5.1
 ```
 
 A `commit-msg` git hook (installed by `pnpm install`) rejects messages that
