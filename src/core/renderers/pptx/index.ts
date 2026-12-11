@@ -301,6 +301,7 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   host.style.width = '100%'
   host.style.display = 'flex'
   host.style.justifyContent = 'center'
+  host.style.justifyContent = 'safe center' // keep a zoomed slide's left edge scrollable
   container.appendChild(host)
 
   // Measure the real available width (the container must be laid out, not
@@ -372,7 +373,7 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     wrapper.style.setProperty('background', 'transparent', 'important')
     wrapper.style.setProperty('height', 'auto', 'important')
     wrapper.style.setProperty('overflow', 'visible', 'important')
-    wrapper.style.setProperty('max-width', '100%')
+    wrapper.style.setProperty('max-width', 'var(--odv-page-max-width, 100%)')
   }
 
   // Hide any image the browser still can't render (missing src, or an EMF/WMF

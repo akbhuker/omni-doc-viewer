@@ -70,6 +70,8 @@ export const TOOLBAR_CSS = `
   align-items:safe center;gap:14px;padding:18px;box-sizing:border-box;background:var(--odv-bg,#f4f4f6);
   scroll-behavior:smooth;overscroll-behavior:contain}
 .odv-pg-stage>div{max-width:100%}
+/* Pages inside are uncapped while paginating (the viewer sets --odv-page-max-width:none),
+   so zoomed pages overflow this box and scroll instead of being shrunk to fit. */
 .odv-pg-stage .pptx-preview-slide-wrapper,.odv-pg-stage .odv-pdf-page,.odv-pg-stage section{
   box-shadow:var(--odv-page-shadow,0 1px 3px rgba(0,0,0,.12),0 6px 16px rgba(0,0,0,.06))!important}
 .odv-pg-root{border:1px solid var(--odv-border,#e6e6e9);background:var(--odv-toolbar-bg,#fff);color:var(--odv-fg,#1d1d1f)}

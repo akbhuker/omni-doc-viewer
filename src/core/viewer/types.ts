@@ -93,9 +93,10 @@ export interface ViewerOptions extends RenderTuning {
   pagination?: boolean
   initialViewMode?: ViewMode
   /**
-   * Zoom after a document loads: a factor, `'fit-width'`, or `'auto'`
-   * (fit width only when the scroll container is narrower than 600px —
-   * phones and sidebars). Default `1`.
+   * Zoom after a document loads: a factor (honoured literally), `'fit-width'`,
+   * or `'auto'` (fit width only when the current page is wider than the room
+   * available, never enlarging — so narrow phones and sidebars shrink pages to
+   * fit while wide viewers stay at 100%). Default `1`.
    */
   initialZoom?: number | 'fit-width' | 'auto'
   initialRotation?: Rotation

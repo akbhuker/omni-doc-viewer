@@ -89,6 +89,9 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
   wrapper.style.display = 'flex'
   wrapper.style.flexDirection = 'column'
   wrapper.style.alignItems = 'center'
+  // `safe` keeps the left edge of a page wider than the stage reachable by scrolling
+  // (plain `center` pushes the overflow off the unscrollable left side).
+  wrapper.style.alignItems = 'safe center'
   wrapper.style.gap = '12px'
   container.appendChild(wrapper)
 
@@ -166,7 +169,9 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
     const pageEl = document.createElement('div')
     pageEl.className = 'odv-pdf-page'
     pageEl.style.position = 'relative'
-    pageEl.style.maxWidth = '100%'
+    // Fit the container by default; <DocViewer>/createViewer set `--odv-page-max-width: none`
+    // while paginating so zoomed pages can outgrow the viewport and scroll.
+    pageEl.style.maxWidth = 'var(--odv-page-max-width, 100%)'
     pageEl.style.background = 'var(--odv-page-bg, #fff)'
     pageEl.style.boxShadow = 'var(--odv-page-shadow, 0 1px 4px rgba(0,0,0,0.18))'
     pageEl.setAttribute('role', 'region')

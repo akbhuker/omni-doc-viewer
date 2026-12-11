@@ -20,7 +20,7 @@ function imageMime(bytes: Uint8Array): string {
  * Render a raster or vector image. The bytes are wrapped in a Blob URL (so even
  * large images aren't base64-inflated) and shown centered, scaled to fit.
  */
-export const render: Renderer = async ({ container, bytes }) => {
+export const render: Renderer = async ({ container, bytes, signal }) => {
   const blob = new Blob([bytes.slice()], { type: imageMime(bytes) })
   const url = URL.createObjectURL(blob)
 
@@ -28,6 +28,7 @@ export const render: Renderer = async ({ container, bytes }) => {
   wrapper.className = 'odv-image'
   wrapper.style.display = 'flex'
   wrapper.style.justifyContent = 'center'
+  wrapper.style.justifyContent = 'safe center' // keep a zoomed image's left edge scrollable
   wrapper.style.alignItems = 'flex-start'
   wrapper.style.padding = '12px'
 
@@ -35,11 +36,32 @@ export const render: Renderer = async ({ container, bytes }) => {
   img.className = 'odv-image-img'
   img.src = url
   img.alt = 'Image document'
-  img.style.maxWidth = '100%'
+  img.style.maxWidth = 'var(--odv-page-max-width, 100%)'
   img.style.height = 'auto'
   img.style.boxShadow = 'var(--odv-page-shadow, 0 1px 4px rgba(0,0,0,0.18))'
   wrapper.appendChild(img)
   container.appendChild(wrapper)
+
+  // A blob <img> isn't decoded when we return, so its size would read 0 and
+  // fit-width / 'auto' zoom couldn't work. A broken image must not fail the
+  // render (the browser shows its own broken-image glyph), so swallow errors.
+  if (typeof img.decode === 'function') {
+    try {
+      await Promise.race([
+        img.decode(),
+        new Promise<never>((_, reject) => {
+          if (signal?.aborted) reject(new DOMException('Aborted', 'AbortError'))
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+        }),
+      ])
+    } catch (err) {
+      if (signal?.aborted) {
+        URL.revokeObjectURL(url)
+        wrapper.remove()
+        throw err
+      }
+    }
+  }
 
   return {
     type: 'image',

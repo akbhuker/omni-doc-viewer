@@ -15,6 +15,8 @@ import type {
 
 const IDLE_SEARCH = { query: '', status: 'idle', total: 0, current: 0 } as const
 const NO_CAPABILITIES = { paged: false, zoom: false, print: false, rotate: false, search: false, thumbnails: false, rescale: false } as const
+/** Stage padding (px per side pair) subtracted when fitting to the scroller. */
+const STAGE_PADDING = 36
 const NO_ZOOM_TYPES = new Set(['video', 'audio', 'html'])
 const NO_PRINT_TYPES = new Set(['video', 'audio'])
 
@@ -62,6 +64,10 @@ export function createViewer(options: ViewerOptions): ViewerController {
   const scrollEl = (): HTMLElement | null => options.scrollElement ?? findScrollParent(host)
 
   const store = createStore<ViewerState>(initialViewerState(options))
+  // Zoomed pages must be free to outgrow the viewport (and scroll), so lift the
+  // renderers' `max-width: var(--odv-page-max-width, 100%)` cap. Plain mode
+  // keeps the default and fits the container.
+  if (pagination) host.style.setProperty('--odv-page-max-width', 'none')
   let result: RenderResult | null = null
   let pages: HTMLElement[] = []
   let abort: AbortController | null = null
@@ -77,8 +83,13 @@ export function createViewer(options: ViewerOptions): ViewerController {
   let nativeZoom = 1
   let searchRun = 0
   let detachGestures: (() => void) | undefined
-  /** Fit-width threshold for `initialZoom: 'auto'` (phones, sidebars). */
-  const AUTO_FIT_MAX_WIDTH = 600
+  /**
+   * Fit mode taken from `initialZoom` on each load. While set, the zoom is
+   * re-fitted when the scroller's width changes or a rotation finishes; any
+   * explicit zoom request clears it (and `fitWidth()` sets 'fit-width').
+   */
+  let fitMode: 'auto' | 'fit-width' | null = null
+  let fitObserver: ResizeObserver | undefined
   let rescaleTimer: ReturnType<typeof setTimeout> | undefined
   let rescaleRun = 0
   const RESCALE_DEBOUNCE_MS = 150
@@ -173,19 +184,27 @@ export function createViewer(options: ViewerOptions): ViewerController {
     if (s.status === 'loaded') options.onPageChange?.(s.page, s.pageCount)
   }
 
-  /** Natural (zoom-independent) size of a page element. */
+  /**
+   * Natural (zoom-independent) size of a page element. The element's own box
+   * is authoritative: pages are not shrunk by CSS while paginating, and the
+   * box is (native raster) × (CSS zoom) even mid-rescale. Content inside the
+   * page (a picture in a DOCX page, a chart on a slide) says nothing about
+   * the page, so intrinsic canvas/img sizes are only a fallback for when no
+   * layout is available (rect is 0, e.g. happy-dom).
+   */
   function naturalSize(el: HTMLElement): { width: number; height: number } {
+    const rect = el.getBoundingClientRect()
+    const z = state().zoom || 1
+    if (rect.width > 0) return { width: rect.width / z, height: rect.height / z }
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
     const canvas = el.querySelector('canvas')
     // A natively re-rasterized canvas is nativeZoom× larger than at zoom 1.
     if (canvas && canvas.width) {
       return { width: canvas.width / dpr / nativeZoom, height: canvas.height / dpr / nativeZoom }
     }
-    const img = el.querySelector('img')
+    const img = el instanceof HTMLImageElement ? el : el.querySelector('img')
     if (img?.naturalWidth) return { width: img.naturalWidth, height: img.naturalHeight }
-    const rect = el.getBoundingClientRect()
-    const z = state().zoom || 1
-    return { width: rect.width / z, height: rect.height / z }
+    return { width: 0, height: 0 }
   }
 
   // --- Loading -------------------------------------------------------------
@@ -193,6 +212,8 @@ export function createViewer(options: ViewerOptions): ViewerController {
   function teardownResult(): void {
     observer?.disconnect()
     observer = undefined
+    fitObserver?.disconnect()
+    fitObserver = undefined
     searchRun++
     if (rescaleTimer) clearTimeout(rescaleTimer)
     rescaleTimer = undefined
@@ -205,13 +226,21 @@ export function createViewer(options: ViewerOptions): ViewerController {
 
   async function load(source: DocSource, overrides?: LoadOverrides): Promise<RenderResult> {
     if (destroyed) throw new Error('Viewer has been destroyed.')
+    // Re-assert: a previous controller on the same host may have been
+    // destroyed after this one was created (it removes the property).
+    if (pagination) host.style.setProperty('--odv-page-max-width', 'none')
     abort?.abort()
     const controller = new AbortController()
     abort = controller
     lastSource = source
     lastOverrides = overrides
     teardownResult()
+    // 'auto' / 'fit-width' compute the zoom afresh for every document, so a
+    // zoom carried over from the previous one (automatic or manual) is dropped.
+    const mode = options.initialZoom
+    fitMode = mode === 'auto' || mode === 'fit-width' ? mode : null
     store.set({
+      ...(fitMode ? { zoom: 1 } : {}),
       status: 'loading',
       error: null,
       page: 1,
@@ -222,6 +251,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
       type: overrides?.type ?? options.type,
       meta: undefined,
     })
+    if (fitMode) applyZoom()
 
     try {
       const r = await renderDocument({
@@ -259,7 +289,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
         type: r.meta.type,
         meta: r.meta,
         page: 1,
-        pageCount: Math.max(pages.length, 1),
+        pageCount: Math.max(pages.length || r.meta.pageCount || 1, 1),
         capabilities: {
           paged: pages.length > 1 || (r.meta.pageCount ?? 0) > 1,
           zoom: !NO_ZOOM_TYPES.has(r.type),
@@ -271,11 +301,12 @@ export function createViewer(options: ViewerOptions): ViewerController {
         },
       })
       applyVisibility()
-      applyInitialZoom()
+      refit()
       applyZoom()
       if (state().zoom !== 1) scheduleRescale()
       if (state().rotation !== 0) void applyRotation()
       observePages()
+      observeFit()
       attachGestures()
       options.onLoad?.(r.meta)
       emitPageChange()
@@ -294,6 +325,11 @@ export function createViewer(options: ViewerOptions): ViewerController {
   // --- Navigation ----------------------------------------------------------
 
   function goToPage(n: number): void {
+    navigate(n, true)
+  }
+
+  /** `refreshSearch` is off for search-driven jumps (the match is already on that page). */
+  function navigate(n: number, refreshSearch: boolean): void {
     const total = state().pageCount
     const clamped = Math.min(Math.max(1, Math.round(n)), total)
     const changed = clamped !== state().page
@@ -313,21 +349,53 @@ export function createViewer(options: ViewerOptions): ViewerController {
       scroller?.scrollTo?.({ top: 0, left: 0 })
     }
     if (changed) emitPageChange()
+    // Renderer-paged formats (spreadsheet tabs) search only the active page,
+    // so refresh the counts for the new one.
+    const query = state().search.query
+    if (changed && refreshSearch && result?.goToPage && query) void search(query)
   }
 
   // --- Zoom ----------------------------------------------------------------
 
-  /** Honour `initialZoom` ('fit-width' / 'auto') on each load. */
-  function applyInitialZoom(): void {
-    const mode = options.initialZoom
-    if (mode === 'fit-width') fitWidth()
-    else if (mode === 'auto') {
-      const w = scrollEl()?.clientWidth ?? Infinity
-      if (w > 0 && w < AUTO_FIT_MAX_WIDTH) fitWidth()
-    }
+  /** Re-apply the active fit mode (no-op when none, or when nothing can be measured). */
+  function refit(): void {
+    if (!fitMode) return
+    const scroller = scrollEl()
+    const el = pages[state().page - 1]
+    if (!scroller || !el) return
+    const avail = scroller.clientWidth - STAGE_PADDING
+    const { width } = naturalSize(el)
+    if (!(width > 0 && avail > 0)) return
+    // 'auto' never enlarges: pages are no longer shrunk by CSS, so only
+    // shrink when the page is wider than the room available.
+    const z = fitMode === 'auto' ? Math.min(1, avail / width) : avail / width
+    applyZoomValue(z)
+  }
+
+  /** Keep a fitted zoom fitted as the viewer's own width changes. */
+  function observeFit(): void {
+    fitObserver?.disconnect()
+    fitObserver = undefined
+    const scroller = scrollEl()
+    if (!fitMode || !pagination || !scroller || typeof ResizeObserver === 'undefined') return
+    // Compare offsetWidth: clientWidth flips when a scrollbar appears, which
+    // refitting itself can cause (oscillation).
+    let last = scroller.offsetWidth
+    fitObserver = new ResizeObserver(() => {
+      const w = scroller.offsetWidth
+      if (w === last) return
+      last = w
+      refit()
+    })
+    fitObserver.observe(scroller)
   }
 
   function setZoom(z: number): void {
+    fitMode = null
+    applyZoomValue(z)
+  }
+
+  function applyZoomValue(z: number): void {
     if (state().status === 'loaded' && !state().capabilities.zoom) return
     const zoom = clampZoom(z)
     if (zoom === state().zoom) return
@@ -337,20 +405,17 @@ export function createViewer(options: ViewerOptions): ViewerController {
   }
 
   function fitWidth(): void {
-    const scroller = scrollEl()
-    const el = pages[state().page - 1]
-    if (!scroller || !el) return
-    const avail = scroller.clientWidth - 36 // stage padding
-    const { width } = naturalSize(el)
-    if (width > 0 && avail > 0) setZoom(avail / width)
+    fitMode = 'fit-width'
+    refit()
+    observeFit()
   }
 
   function fitPage(): void {
     const scroller = scrollEl()
     const el = pages[state().page - 1]
     if (!scroller || !el) return
-    const availW = scroller.clientWidth - 36
-    const availH = scroller.clientHeight - 36
+    const availW = scroller.clientWidth - STAGE_PADDING
+    const availH = scroller.clientHeight - STAGE_PADDING
     const { width, height } = naturalSize(el)
     if (width > 0 && height > 0 && availW > 0 && availH > 0) {
       setZoom(Math.min(availW / width, availH / height))
@@ -439,6 +504,8 @@ export function createViewer(options: ViewerOptions): ViewerController {
     const rotation = state().rotation
     if (result?.rotate) await result.rotate(rotation)
     else applyRotationFallback()
+    // The page box changed (landscape/portrait): keep a fitted zoom fitted.
+    if (rotation === state().rotation) refit()
   }
 
   function setRotation(rotation: Rotation): void {
@@ -472,7 +539,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
     const { page, element } = await provider.select(i)
     if (run !== searchRun) return
     store.set({ search: { ...state().search, current: i + 1 } })
-    if (page !== state().page) goToPage(page)
+    if (page !== state().page) navigate(page, false)
     scrollToTarget(element)
   }
 
@@ -555,6 +622,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
         type: state().type,
         host,
         pages,
+        printHtml: result?.getPrintHtml?.(),
       })
     },
     download(filename) {
@@ -586,6 +654,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
       detachGestures?.()
       teardownResult()
       host.style.removeProperty('zoom')
+      host.style.removeProperty('--odv-page-max-width')
       store.set(initialViewerState(options))
     },
   }
