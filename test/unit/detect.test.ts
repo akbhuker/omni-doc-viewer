@@ -35,6 +35,9 @@ describe('detectFromExtension', () => {
     expect(detectFromExtension('a.docx')).toBe('docx')
     expect(detectFromExtension('a.xlsx')).toBe('xlsx')
     expect(detectFromExtension('a.xls')).toBe('xlsx')
+    for (const ext of ['ods', 'fods', 'xlsm', 'xlsb', 'xltx', 'xltm']) {
+      expect(detectFromExtension(`a.${ext}`), ext).toBe('xlsx')
+    }
     expect(detectFromExtension('a.pptx')).toBe('pptx')
   })
 
@@ -67,6 +70,11 @@ describe('detectFromBytes (no filename)', () => {
     expect(detectFromBytes(buf(ZIP_SIG, PAD, ascii('word/document.xml')))).toBe('docx')
     expect(detectFromBytes(buf(ZIP_SIG, PAD, ascii('ppt/presentation.xml')))).toBe('pptx')
     expect(detectFromBytes(buf(ZIP_SIG, PAD, ascii('xl/workbook.xml')))).toBe('xlsx')
+  })
+
+  it('recognises an OpenDocument spreadsheet by its stored mimetype entry', () => {
+    const ods = buf(ZIP_SIG, PAD, ascii('mimetype'), ascii('application/vnd.oasis.opendocument.spreadsheet'))
+    expect(detectFromBytes(ods)).toBe('xlsx')
   })
 
   it('throws for an unrecognizable zip', () => {

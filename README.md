@@ -852,6 +852,7 @@ try {
 | `PDF_PASSWORD_REQUIRED` | pdf | The PDF is encrypted and no (correct) password was supplied, or the password callback returned `null`. | `{ reason: 'need' \| 'incorrect' \| 'cancelled' }` |
 | `PDF_INVALID` | pdf | pdf.js could not parse the file (corrupt / not a PDF). | `{ cause }` |
 | `OFFICE_ENCRYPTED` | docx, xlsx, pptx | The Office file is password-protected. These can't be opened in the browser; remove the password first. | `{ cause }` when reported by the spreadsheet engine |
+| `XLSX_TOO_LARGE` | xlsx | An OpenDocument spreadsheet repeats cells more than 2 million times (a tiny file can describe billions of cells), which would freeze the tab. | `{ maxCells }` |
 | `DOMException` (`name: 'AbortError'`) | The render was cancelled via `signal`. | Ignore. |
 | `Error` (generic) | Network/`fetch` failure, corrupt file, or engine error. | Retry / show the message. |
 
