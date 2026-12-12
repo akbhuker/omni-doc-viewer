@@ -14,6 +14,7 @@ export interface DocViewerLabels {
   rotate: string
   thumbnails: string
   pageLabel: (page: number) => string
+  outline: string
   search: string
   download: string
   print: string
@@ -54,6 +55,7 @@ export const DEFAULT_LABELS: DocViewerLabels = {
   rotate: 'Rotate',
   thumbnails: 'Thumbnails',
   pageLabel: (page) => `Page ${page}`,
+  outline: 'Outline',
   search: 'Search',
   download: 'Download',
   print: 'Print',

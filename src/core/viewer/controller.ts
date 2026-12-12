@@ -1,5 +1,5 @@
 import { renderDocument } from '../render'
-import { type DocSource, type RenderResult, type SearchOptions } from '../types'
+import { type DocSource, type OutlineItem, type RenderResult, type SearchOptions } from '../types'
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from './constants'
 import { downloadDocument } from './download'
 import { printDocument } from './print'
@@ -14,7 +14,7 @@ import type {
 } from './types'
 
 const IDLE_SEARCH = { query: '', status: 'idle', total: 0, current: 0, caseSensitive: false, wholeWord: false } as const
-const NO_CAPABILITIES = { paged: false, zoom: false, print: false, rotate: false, search: false, thumbnails: false, rescale: false } as const
+const NO_CAPABILITIES = { paged: false, zoom: false, print: false, rotate: false, search: false, thumbnails: false, outline: false, rescale: false } as const
 /** Stage padding (px per side pair) subtracted when fitting to the scroller. */
 const STAGE_PADDING = 36
 const NO_ZOOM_TYPES = new Set(['video', 'audio', 'html'])
@@ -303,6 +303,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
           rotate: typeof r.rotate === 'function' || r.type === 'image',
           search: !!r.search,
           thumbnails: !!r.thumbnails || pages.length > 1,
+          outline: !!r.outline,
           rescale: typeof r.setScale === 'function',
         },
       })
@@ -359,6 +360,41 @@ export function createViewer(options: ViewerOptions): ViewerController {
     // so refresh the counts for the new one.
     const query = state().search.query
     if (changed && refreshSearch && result?.goToPage && query) void search(query)
+  }
+
+  // --- Outline -------------------------------------------------------------
+
+  async function getOutline(): Promise<OutlineItem[]> {
+    const provider = result?.outline
+    if (!provider) return []
+    const run = result
+    const items = await provider.items()
+    return run === result ? items : []
+  }
+
+  async function goToOutlineItem(item: OutlineItem): Promise<void> {
+    const provider = result?.outline
+    if (!provider) return
+    // Only web links; pdf.js already filters, this guards other providers.
+    if (item.url && item.page === undefined) {
+      if (/^(https?:|mailto:|tel:|ftp:)/i.test(item.url)) window.open(item.url, '_blank', 'noopener,noreferrer')
+      return
+    }
+    if (item.page === undefined) return
+    const run = result
+    let target: { page: number; element?: Element }
+    try {
+      target = await provider.goTo(item)
+    } catch {
+      return
+    }
+    if (run !== result || destroyed) return
+    navigate(target.page, true)
+    try {
+      target.element?.scrollIntoView({ block: 'start', inline: 'nearest' })
+    } catch {
+      /* ignore */
+    }
   }
 
   // --- Zoom ----------------------------------------------------------------
@@ -621,6 +657,9 @@ export function createViewer(options: ViewerOptions): ViewerController {
       result?.search?.clear()
       store.set({ search: idleSearch() })
     },
+
+    getOutline,
+    goToOutlineItem,
 
     print() {
       printDocument({

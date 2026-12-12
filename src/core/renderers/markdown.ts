@@ -3,6 +3,7 @@ import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from './text'
 import { loadSanitizer } from '../sanitize'
 import { ensureStyles } from '../styles'
+import { cleanTitle, createDomOutline } from '../outline'
 
 /**
  * Render Markdown to HTML. `marked` and `dompurify` are imported lazily, so a
@@ -34,10 +35,20 @@ export const render: Renderer = async ({ container, bytes }) => {
 
   container.appendChild(article)
 
+  const outline = createDomOutline(
+    Array.from(article.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')).map((h) => ({
+      title: cleanTitle(h.textContent),
+      level: Number(h.tagName.slice(1)),
+      page: 1,
+      element: h,
+    })),
+  )
+
   return {
     type: 'markdown',
     meta: { type: 'markdown' },
     search: createDomSearchProvider({ root: article }),
+    outline,
     destroy() {
       container.replaceChildren()
     },

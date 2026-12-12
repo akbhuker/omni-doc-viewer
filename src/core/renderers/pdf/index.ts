@@ -1,6 +1,7 @@
 import { RenderError, type PdfPasswordReason, type Renderer } from '../../types'
 import { injectPdfLayerStyles } from './css'
 import { createLinkService } from './links'
+import { createPdfOutlineProvider } from './outline'
 import { createPdfSearchProvider } from './search'
 import { createPdfThumbnailProvider } from './thumbnails'
 import { assetUrlsFrom, configureWorker, workerBaseOf, cdnBaseFor } from './worker'
@@ -83,6 +84,14 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
     void loadingTask.destroy?.()
     throw new DOMException('Aborted', 'AbortError')
   }
+
+  // The outline is cheap (one worker round-trip); fetch it alongside page setup.
+  const outlineNodes: Promise<any[] | null> = Promise.resolve()
+    .then(() => pdf.getOutline?.())
+    .then(
+    (nodes) => (Array.isArray(nodes) && nodes.length > 0 ? nodes : null),
+    () => null,
+  )
 
   const wrapper = document.createElement('div')
   wrapper.className = 'odv-pdf'
@@ -462,12 +471,18 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
     signal,
   })
 
+  const outlineRoots = await outlineNodes
+  const outline = outlineRoots
+    ? createPdfOutlineProvider({ pdf, nodes: outlineRoots, pages, rotation: () => rotation })
+    : undefined
+
   return {
     type: 'pdf',
     meta: { type: 'pdf', pageCount: pdf.numPages },
     pages,
     search,
     thumbnails,
+    outline,
     async setScale(next: number) {
       if (!(next > 0) || next === scale) return
       scale = next

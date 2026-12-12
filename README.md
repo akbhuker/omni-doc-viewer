@@ -94,6 +94,7 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Clickable links** — URLs open in a new tab, internal links jump to the target page.
 - **Opt-in page navigation** — a polished, responsive toolbar: prev/next, jump-to-page, zoom, fit-width, fit-page, fullscreen, download, print, and a paged ⇄ continuous toggle, with keyboard shortcuts for zoom, print and fullscreen.
 - **Find with options** — the find bar has match-case and whole-word toggles (also available from code).
+- **Document outline** — a table-of-contents sidebar from PDF bookmarks (nested, with named destinations and links), Word and Markdown headings, and PowerPoint slide titles ([details](#outline-sidebar)).
 - **Real images in PowerPoint** — EMF/WMF metafiles are rasterized to PNG, layout-inherited picture placeholders are positioned correctly (cases most viewers drop), and slide media is served as object URLs (no base64 inflation on the heap). Decks with broken `[Content_Types]`/relationship structures are repaired before rendering instead of silently showing 0 slides.
 - **Safe Markdown** — rendered HTML is sanitized with DOMPurify (no XSS from untrusted files).
 - **Per-format lazy loading** — a consumer who only shows PDFs never ships the Excel/PowerPoint/Markdown code.
@@ -304,10 +305,11 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `theme` | `'light' \| 'dark' \| 'auto'` | — | Colour theme ([details](#theming-dark-mode--csp)). |
 | `styleNonce` | `string` | — | CSP nonce for injected stylesheets. |
 | `labels` | `Partial<DocViewerLabels>` | English | Translate / override any string ([details](#customizing-the-toolbar--translations)). |
-| `toolbarItems` | `Partial<Record<ToolbarItem, boolean>>` | all on | Hide toolbar sections: `pages`, `zoom`, `fitWidth`, `fitPage`, `rotate`, `search`, `thumbnails`, `download`, `print`, `viewMode`, `fullscreen`. The keyboard shortcuts for zoom, print and fullscreen follow the matching item (`zoom`, `print`, `fullscreen`). Controls that don't apply to the current document are hidden automatically (no page/zoom/print controls for video or audio, no page controls for single-page files, no rotate/search/thumbnails where unsupported). |
+| `toolbarItems` | `Partial<Record<ToolbarItem, boolean>>` | all on | Hide toolbar sections: `pages`, `zoom`, `fitWidth`, `fitPage`, `rotate`, `search`, `thumbnails`, `outline`, `download`, `print`, `viewMode`, `fullscreen`. The keyboard shortcuts for zoom, print and fullscreen follow the matching item (`zoom`, `print`, `fullscreen`). Controls that don't apply to the current document are hidden automatically (no page/zoom/print controls for video or audio, no page controls for single-page files, no rotate/search/thumbnails/outline where unsupported). |
 | `toolbarExtra` | `ReactNode` | — | Extra controls in the toolbar's action group. |
 | `renderToolbar` | `(ctx) => ReactNode` | — | Replace or wrap the toolbar (`ctx.defaultToolbar`, `ctx.state`, `ctx.controller`, `ctx.labels`). |
 | `thumbnails` | `boolean \| { width?, defaultOpen? }` | off | Page-thumbnail sidebar with a toolbar toggle ([details](#thumbnails-sidebar)). |
+| `outline` | `boolean \| { width?, defaultOpen? }` | off | Outline (table of contents) sidebar with a toolbar toggle; shown only for documents that have an outline ([details](#outline-sidebar)). Opening it closes the thumbnails, and the other way round. |
 | `pdf` | `PdfTuning` | — | PDF tuning: scale, text layer, worker, fonts, password ([details](#configuration--per-format-tuning)). |
 | `pptx` | `{ width?, height?, showHiddenSlides? }` | — | PowerPoint slide size; whether to show hidden slides. |
 | `docx` | `DocxTuning` | — | Word rendering options — headers/footers/comments/tracked changes/page breaks ([details](#configuration--per-format-tuning)). |
@@ -416,6 +418,7 @@ function Reader({ file }: { file: File }) {
 | `search(query, options?)`, `findNext()`, `findPrev()`, `clearSearch()` | [In-document search](#search-in-document); `options` is `{ caseSensitive?, wholeWord? }`. |
 | `print()`, `download(filename?)` | Same as the toolbar buttons. CSV files and spreadsheets print every loaded row (for spreadsheets, of the current sheet). |
 | `toggleFullscreen()` | Enter / leave fullscreen on the viewer's root element (needs `pagination`). Returns a promise that always resolves: a refused request (for example, no user gesture) is ignored. Call it from a click handler. |
+| `getOutline()`, `goToOutlineItem(item)` | The document's [outline](#outline-sidebar) (an empty array when it has none), and go to one of its entries: its page and position, or its link in a new tab. |
 | `getState()`, `subscribe(listener)` | Read / observe the [viewer state](#createvieweroptions--the-viewer-controller). |
 | `getController()`, `getElement()` | Escape hatches to the core controller and the root element. |
 
@@ -448,6 +451,39 @@ Highlights use the CSS Custom Highlight API where available (no DOM changes), fa
 ```
 
 Thumbnails are rendered lazily as they scroll into view and evicted when far away, so a 500-page PDF costs nothing until you open the sidebar. PDFs get real rasterized thumbnails (one at a time, cached); other formats show a scaled, inert copy of the page. The current page is highlighted and kept in view; clicking jumps to it. Under 560px the sidebar overlays the document. From the core: `createThumbnailStrip(controller, { container, width })`.
+
+### Outline sidebar
+
+```tsx
+<DocViewer source={file} pagination outline />                              // toggle in the toolbar
+<DocViewer source={file} pagination outline={{ defaultOpen: true, width: 280 }} />
+```
+
+The outline is the document's table of contents. Where it comes from:
+
+| Format | Entries |
+|---|---|
+| PDF | The bookmarks (`/Outlines`), nested as authored. Named and explicit destinations are resolved to pages (and to the position on the page when the destination gives one). A bookmark that links to a URL opens it in a new tab (`noopener,noreferrer`); one whose target can't be resolved stays as a plain label. |
+| Word (`.docx`) | Paragraphs with a heading style (Heading 1–9, or any style that has an outline level), nested by level, with the page they are on. An outline level set directly on a single paragraph (not through a style) is not detected. |
+| Markdown | `h1`–`h6`, nested by level. |
+| PowerPoint | A flat list of slide titles (the title placeholder of each slide). Slides without a title are skipped. |
+
+The toolbar button only appears when the document has at least one entry (`getState().capabilities.outline`). The tree is keyboard accessible (<kbd>↑</kbd>/<kbd>↓</kbd> move, <kbd>→</kbd>/<kbd>←</kbd> expand, collapse or step to the parent, <kbd>Home</kbd>/<kbd>End</kbd> jump, <kbd>Enter</kbd>/<kbd>Space</kbd> open an entry), the entry for the current page is highlighted (`aria-current`) and kept in view, and long titles are truncated with the full text in a tooltip. Only one sidebar is open at a time, and under 560px it overlays the document like the thumbnails. The label is `labels.outline`.
+
+From the core, bind a tree to any controller:
+
+```ts
+import { createViewer, createOutlineTree } from 'omni-doc-viewer'
+
+const tree = createOutlineTree(viewer, {
+  container: document.getElementById('outline')!,      // contents replaced; style it like any sidebar
+  labels: { label: 'Table of contents', untitled: 'Untitled' },   // optional
+})
+// or build your own UI from the data:
+const items = await viewer.getOutline()                 // OutlineItem[] — { title, level, page?, url?, children }
+await viewer.goToOutlineItem(items[0])                  // go to its page and scroll to it, or open its url
+tree.destroy()
+```
 
 ### Theming, dark mode & CSP
 
@@ -492,7 +528,7 @@ Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, 
 />
 ```
 
-`DocViewerLabels` covers every string (toolbar buttons such as `fitPage`, `fullscreen` and `exitFullscreen`, view-mode toggle, loading/error text, the find bar including `matchCase` and `wholeWord`); `DEFAULT_LABELS` is exported so you can spread and override. A **rotate** button appears automatically for formats that support rotation (PDF, images).
+`DocViewerLabels` covers every string (toolbar buttons such as `fitPage`, `fullscreen` and `exitFullscreen`, view-mode toggle, loading/error text, the find bar including `matchCase` and `wholeWord`, and the sidebar names `thumbnails` and `outline`); `DEFAULT_LABELS` is exported so you can spread and override. A **rotate** button appears automatically for formats that support rotation (PDF, images).
 
 ---
 
@@ -587,7 +623,7 @@ interface ViewerState {
   viewMode: 'paged' | 'continuous'
   progress?: { loaded: number; total?: number }
   search: { query: string; status: 'idle' | 'searching' | 'done'; total: number; current: number; caseSensitive: boolean; wholeWord: boolean }
-  capabilities: { paged: boolean; zoom: boolean; print: boolean; rotate: boolean; search: boolean; thumbnails: boolean; rescale: boolean }
+  capabilities: { paged: boolean; zoom: boolean; print: boolean; rotate: boolean; search: boolean; thumbnails: boolean; outline: boolean; rescale: boolean }
 }
 ```
 
@@ -610,6 +646,7 @@ interface RenderResult {
   getPrintHtml?(): string                      // full printable HTML when the DOM only holds a window of the data
   search?: SearchProvider                      // in-document search
   thumbnails?: ThumbnailProvider               // page thumbnails
+  outline?: OutlineProvider                    // table of contents: items() and goTo(item); only set when the document has entries
 }
 ```
 
@@ -680,7 +717,7 @@ renderDocument({ container, source, renderers: { dicom: async () => ({ render })
 <DocViewer source={file} renderers={{ pdf: async () => ({ render: myPdfRenderer }) }} />   // override a built-in
 ```
 
-Resolution order is per-call `renderers` → `registerRenderer()` → built-ins, for both detection rules and loaders. A custom renderer receives the same `RendererInput` as the built-ins (`container`, `bytes`, `filename`, `mime`, `options`, `signal`, `warn`) and may implement the optional capabilities (`search`, `thumbnails`, `setScale`, `rotate`, `goToPage`) — the viewer picks them up automatically. `createDomSearchProvider`, `createHighlighter`, `createVirtualTable` and `createTableSearchProvider` are exported so you can reuse the built-in machinery.
+Resolution order is per-call `renderers` → `registerRenderer()` → built-ins, for both detection rules and loaders. A custom renderer receives the same `RendererInput` as the built-ins (`container`, `bytes`, `filename`, `mime`, `options`, `signal`, `warn`) and may implement the optional capabilities (`search`, `thumbnails`, `outline`, `setScale`, `rotate`, `goToPage`) — the viewer picks them up automatically. `createDomSearchProvider`, `createHighlighter`, `createVirtualTable` and `createTableSearchProvider` are exported so you can reuse the built-in machinery.
 
 When detection fails (`FormatDetectionError`), `fallback` renders the bytes anyway:
 

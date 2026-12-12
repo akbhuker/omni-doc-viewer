@@ -3,6 +3,8 @@ import { rasterizeMetafile } from './metafile'
 import { createDomSearchProvider } from '../../search/dom'
 import { inspectPptx, type PptxInspection } from './inspect'
 import { sanitizePptx } from './sanitize'
+import { extractSlideTitles } from './titles'
+import { cleanTitle, createDomOutline, type OutlineEntry } from '../../outline'
 
 /**
  * PPTX rendering uses `pptx-preview` (pure front-end). Fidelity is good for
@@ -61,6 +63,8 @@ interface PreparedPptx {
   inspection?: PptxInspection
   /** Object URLs created for media; revoke on destroy. */
   objectUrls: string[]
+  /** Title-placeholder text per slide part (`ppt/slides/slideN.xml`). */
+  titles: Map<string, string>
 }
 
 /**
@@ -86,6 +90,7 @@ async function preparePptx(
   const mediaMap: Record<string, string> = {}
   const objectUrls: string[] = []
   let inspection: PptxInspection | undefined
+  let titles = new Map<string, string>()
   try {
     const JSZip = (await import('jszip')).default
     const zip = await JSZip.loadAsync(bytes)
@@ -93,6 +98,11 @@ async function preparePptx(
 
     // --- 0. inspect + repair the package so the engine can see every part ---
     inspection = await inspectPptx(zip)
+    try {
+      titles = await extractSlideTitles(zip, [...new Set([...inspection.slideOrder, ...inspection.slideParts])])
+    } catch {
+      /* Titles only feed the optional outline. */
+    }
     const repaired = await sanitizePptx(zip, inspection)
     for (const w of repaired.warnings) warn(w)
     let structureChanged = repaired.changed
@@ -138,10 +148,10 @@ async function preparePptx(
     const buffer = structureChanged
       ? await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' })
       : fallback
-    return { mediaMap, buffer, inspection, objectUrls }
+    return { mediaMap, buffer, inspection, objectUrls, titles }
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
-    return { mediaMap, buffer: fallback, inspection, objectUrls }
+    return { mediaMap, buffer: fallback, inspection, objectUrls, titles }
   }
 }
 
@@ -316,7 +326,7 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
 
   // Build the media map (with EMF/WMF → PNG) and a deck buffer with
   // placeholder-picture geometry inlined, in a single pass over the zip.
-  const { mediaMap, buffer: arrayBuffer, inspection, objectUrls } = await preparePptx(bytes, warn, signal)
+  const { mediaMap, buffer: arrayBuffer, inspection, objectUrls, titles } = await preparePptx(bytes, warn, signal)
 
   // Patch the engine's getMedia so images it would otherwise miss still
   // resolve (and metafiles serve our converted PNG). We grab the prototype
@@ -400,18 +410,29 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     warn({ code: 'pptx/empty-deck', message: 'This presentation contains no slides.' })
   }
 
+  const partOf = new Map<HTMLElement, string>()
   if (wrapper && inspection) {
     pages = arrangeSlides(wrapper, pages, inspection, {
       showHidden: options.pptx?.showHiddenSlides === true,
       warn,
+      partOf,
     })
   }
+
+  // Slide titles (flat list), only where a rendered slide maps to its part.
+  const outlineEntries: OutlineEntry[] = []
+  pages.forEach((el, i) => {
+    const title = cleanTitle(titles.get(partOf.get(el) ?? ''))
+    if (title) outlineEntries.push({ title, level: 1, page: i + 1, element: el })
+  })
+  const outline = createDomOutline(outlineEntries)
 
   return {
     type: 'pptx',
     meta: { type: 'pptx', pageCount: pages.length },
     pages,
     search: createDomSearchProvider({ root: host, pages }),
+    outline,
     destroy() {
       try {
         previewer.destroy?.()
@@ -459,7 +480,7 @@ function arrangeSlides(
   wrapper: HTMLElement,
   pages: HTMLElement[],
   inspection: PptxInspection,
-  opts: { showHidden: boolean; warn: RendererInput['warn'] },
+  opts: { showHidden: boolean; warn: RendererInput['warn']; partOf?: Map<HTMLElement, string> },
 ): HTMLElement[] {
   // Which part does each rendered wrapper correspond to? Mirror the engine's
   // enumeration (Override entries sorted by number). Only trust the mapping
@@ -490,6 +511,7 @@ function arrangeSlides(
       continue
     }
     wrapper.appendChild(el) // appending re-orders in place
+    opts.partOf?.set(el, part)
     kept.push(el)
   }
   return kept

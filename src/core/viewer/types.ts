@@ -10,6 +10,7 @@ import type {
   RenderResult,
   RenderTuning,
   RenderWarning,
+  OutlineItem,
 } from '../types'
 
 /** How the pages are laid out in the viewport. */
@@ -29,6 +30,8 @@ export interface ViewerCapabilities {
   search: boolean
   /** Thumbnails can be produced. */
   thumbnails: boolean
+  /** The document has an outline (table of contents) to show. */
+  outline: boolean
   /** The renderer can re-rasterize at a new scale (crisp zoom). */
   rescale: boolean
 }
@@ -162,6 +165,15 @@ export interface ViewerController {
   findNext(): Promise<void>
   findPrev(): Promise<void>
   clearSearch(): void
+
+  /** The document's outline (table of contents); empty when it has none. */
+  getOutline(): Promise<OutlineItem[]>
+  /**
+   * Go to an outline entry: switch to its page and scroll its target into
+   * view, or open its URL in a new tab (`noopener,noreferrer`). Entries with
+   * neither a page nor a URL are labels and do nothing.
+   */
+  goToOutlineItem(item: OutlineItem): Promise<void>
 
   print(): void
   download(filename?: string): void
