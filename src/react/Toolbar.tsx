@@ -11,12 +11,14 @@ export type ToolbarItem =
   | 'pages'
   | 'zoom'
   | 'fitWidth'
+  | 'fitPage'
   | 'rotate'
   | 'search'
   | 'thumbnails'
   | 'download'
   | 'print'
   | 'viewMode'
+  | 'fullscreen'
 
 export interface ToolbarProps {
   current: number
@@ -31,9 +33,14 @@ export interface ToolbarProps {
   onZoomOut: () => void
   onZoomReset: () => void
   onFitWidth: () => void
+  /** Present to show the "fit page" button next to "fit width". */
+  onFitPage?: () => void
   onDownload: () => void
   onPrint: () => void
   onToggleMode: () => void
+  /** Present when fullscreen is available; toggles it. */
+  onFullscreen?: () => void
+  fullscreen?: boolean
   /** Present when the document supports rotation. */
   onRotate?: () => void
   /** Present when the document supports search; toggles the find bar. */
@@ -61,9 +68,12 @@ export function Toolbar({
   onZoomOut,
   onZoomReset,
   onFitWidth,
+  onFitPage,
   onDownload,
   onPrint,
   onToggleMode,
+  onFullscreen,
+  fullscreen = false,
   onRotate,
   onSearch,
   searchOpen = false,
@@ -191,6 +201,18 @@ export function Toolbar({
               <Icon d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3M8 12h8M8 12l2.5-2.5M8 12l2.5 2.5M16 12l-2.5-2.5M16 12l-2.5 2.5" />
             </button>
           )}
+          {show('fitPage') && onFitPage && (
+            <button
+              type="button"
+              className="odv-pg-btn"
+              onClick={onFitPage}
+              disabled={disabled}
+              aria-label={t.fitPage}
+              title={t.fitPage}
+            >
+              <Icon d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3M9 9h6v6H9z" />
+            </button>
+          )}
           {show('rotate') && onRotate && (
             <button
               type="button"
@@ -244,6 +266,24 @@ export function Toolbar({
             title={t.print}
           >
             <Icon d="M6 9V3h12v6M6 18H4v-6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6h-2M8 14h8v7H8z" />
+          </button>
+        )}
+        {show('fullscreen') && onFullscreen && (
+          <button
+            type="button"
+            className={`odv-pg-btn${fullscreen ? ' is-active' : ''}`}
+            onClick={onFullscreen}
+            disabled={disabled}
+            aria-label={fullscreen ? t.exitFullscreen : t.fullscreen}
+            title={fullscreen ? t.exitFullscreen : t.fullscreen}
+          >
+            <Icon
+              d={
+                fullscreen
+                  ? 'M9 4v3a2 2 0 0 1-2 2H4M15 4v3a2 2 0 0 0 2 2h3M9 20v-3a2 2 0 0 0-2-2H4M15 20v-3a2 2 0 0 1 2-2h3'
+                  : 'M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3'
+              }
+            />
           </button>
         )}
         {extra}

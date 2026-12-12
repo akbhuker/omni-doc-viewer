@@ -84,7 +84,7 @@ Most "free" document viewers force a bad trade-off. They either:
 
 ## Features
 
-- **13 formats, one component** — PDF, Word (`.docx`), Excel (`.xlsx`/`.xls`), PowerPoint (`.pptx`), images, Markdown, CSV/TSV, plain text, source code, JSON, HTML, video and audio — plus a registry for your own renderers.
+- **13 formats, one component** — PDF, Word (`.docx`), Excel and OpenDocument spreadsheets (`.xlsx`, `.xls`, `.ods` and more), PowerPoint (`.pptx`), images, Markdown, CSV/TSV, plain text, source code, JSON, HTML, video and audio — plus a registry for your own renderers.
 - **100% client-side** — no server, no Office iframe, no public URL, no API keys. Works offline.
 - **Automatic format detection** — by file extension *and* by magic bytes, so it works even with no filename.
 - **Selectable, searchable PDFs** — a real text layer means copy/paste and screen readers work, and the built-in **find bar** searches every page (even ones not rendered yet) with highlights. Password-protected PDFs, CJK fonts and a self-healing worker setup are handled.
@@ -92,7 +92,8 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Crisp zoom & rotation** — zooming re-rasterizes PDF pages at the new scale after a short debounce (instant CSS zoom first, then sharp pixels); rotation is native for PDFs.
 - **Large tables stay smooth** — CSV files and spreadsheets are rendered as virtualized tables (only the visible rows exist in the DOM), with search over the whole data set, merged cells, column widths, number formats, and a configurable row cap.
 - **Clickable links** — URLs open in a new tab, internal links jump to the target page.
-- **Opt-in page navigation** — a polished, responsive toolbar: prev/next, jump-to-page, zoom, fit-width, download, print, and a paged ⇄ continuous toggle.
+- **Opt-in page navigation** — a polished, responsive toolbar: prev/next, jump-to-page, zoom, fit-width, fit-page, fullscreen, download, print, and a paged ⇄ continuous toggle, with keyboard shortcuts for zoom, print and fullscreen.
+- **Find with options** — the find bar has match-case and whole-word toggles (also available from code).
 - **Real images in PowerPoint** — EMF/WMF metafiles are rasterized to PNG, layout-inherited picture placeholders are positioned correctly (cases most viewers drop), and slide media is served as object URLs (no base64 inflation on the heap). Decks with broken `[Content_Types]`/relationship structures are repaired before rendering instead of silently showing 0 slides.
 - **Safe Markdown** — rendered HTML is sanitized with DOMPurify (no XSS from untrusted files).
 - **Per-format lazy loading** — a consumer who only shows PDFs never ships the Excel/PowerPoint/Markdown code.
@@ -108,7 +109,7 @@ Most "free" document viewers force a bad trade-off. They either:
 |---|---|---|---|
 | **PDF** | `.pdf` | [pdfjs-dist](https://github.com/mozilla/pdf.js) | `<canvas>` per page **+ selectable text layer**, virtualized |
 | **Word** | `.docx` | [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) | semantic, paginated HTML |
-| **Excel** | `.xlsx`, `.xls` | [SheetJS CE 0.20](https://github.com/SheetJS/sheetjs) via [`@e965/xlsx`](https://www.npmjs.com/package/@e965/xlsx) | sheet tabs + virtualized table (column letters, merged cells, column widths, number formats; hidden sheets, rows and columns hidden) |
+| **Excel / OpenDocument** | `.xlsx` `.xls` `.xlsm` `.xlsb` `.xltx` `.xltm` `.ods` `.fods` | [SheetJS CE 0.20](https://github.com/SheetJS/sheetjs) via [`@e965/xlsx`](https://www.npmjs.com/package/@e965/xlsx) | sheet tabs + virtualized table (column letters, merged cells, column widths, number formats; hidden sheets, rows and columns hidden). Only the cell data is read: **macros in `.xlsm`/`.xlsb`/`.xltm` are never executed**. |
 | **PowerPoint** | `.pptx` | [pptx-preview](https://www.npmjs.com/package/pptx-preview) + [emf-converter](https://www.npmjs.com/package/emf-converter) | HTML/CSS slides (EMF/WMF rasterized) |
 | **Image** | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.svg` `.bmp` `.avif` `.ico` | native | `<img>` |
 | **Markdown** | `.md` `.markdown` `.mdown` `.mkd` | [marked](https://github.com/markedjs/marked) + [DOMPurify](https://github.com/cure53/DOMPurify) | sanitized HTML |
@@ -169,7 +170,7 @@ export function Example() {
     <>
       <input
         type="file"
-        accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.svg,.md,.csv,.txt"
+        accept=".pdf,.docx,.xlsx,.xls,.ods,.pptx,.png,.jpg,.svg,.md,.csv,.txt"
         onChange={(e) => e.target.files?.[0] && setFile(e.target.files[0])}
       />
 
@@ -303,7 +304,7 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `theme` | `'light' \| 'dark' \| 'auto'` | — | Colour theme ([details](#theming-dark-mode--csp)). |
 | `styleNonce` | `string` | — | CSP nonce for injected stylesheets. |
 | `labels` | `Partial<DocViewerLabels>` | English | Translate / override any string ([details](#customizing-the-toolbar--translations)). |
-| `toolbarItems` | `Partial<Record<ToolbarItem, boolean>>` | all on | Hide toolbar sections: `pages`, `zoom`, `fitWidth`, `rotate`, `search`, `thumbnails`, `download`, `print`, `viewMode`. Controls that don't apply to the current document are hidden automatically (no page/zoom/print controls for video or audio, no page controls for single-page files, no rotate/search/thumbnails where unsupported). |
+| `toolbarItems` | `Partial<Record<ToolbarItem, boolean>>` | all on | Hide toolbar sections: `pages`, `zoom`, `fitWidth`, `fitPage`, `rotate`, `search`, `thumbnails`, `download`, `print`, `viewMode`, `fullscreen`. The keyboard shortcuts for zoom, print and fullscreen follow the matching item (`zoom`, `print`, `fullscreen`). Controls that don't apply to the current document are hidden automatically (no page/zoom/print controls for video or audio, no page controls for single-page files, no rotate/search/thumbnails where unsupported). |
 | `toolbarExtra` | `ReactNode` | — | Extra controls in the toolbar's action group. |
 | `renderToolbar` | `(ctx) => ReactNode` | — | Replace or wrap the toolbar (`ctx.defaultToolbar`, `ctx.state`, `ctx.controller`, `ctx.labels`). |
 | `thumbnails` | `boolean \| { width?, defaultOpen? }` | off | Page-thumbnail sidebar with a toolbar toggle ([details](#thumbnails-sidebar)). |
@@ -323,9 +324,20 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 Set `pagination` to turn the plain viewer into a full reading experience. The toolbar gives you:
 
 - **Prev / next** and a **page number input** you can type into (`n / total`) to jump.
-- **Zoom** (−, %, +), **fit-width**, **download** (original bytes), and **print**.
+- **Zoom** (−, %, +), **fit-width**, **fit-page**, **download** (original bytes), and **print**.
+- **Fullscreen** — the whole viewer (toolbar included) fills the screen. The button only appears where the browser supports element fullscreen (not on iPhone Safari).
 - A **paged ⇄ continuous** toggle (one page at a time, or a vertical scroll of all pages).
-- **Keyboard navigation:** <kbd>←</kbd>/<kbd>→</kbd>, <kbd>PageUp</kbd>/<kbd>PageDown</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd> to find.
+- **Keyboard shortcuts** while the viewer is focused (click it or Tab to it):
+
+  | Keys | Action |
+  |---|---|
+  | <kbd>←</kbd>/<kbd>→</kbd>, <kbd>PageUp</kbd>/<kbd>PageDown</kbd>, <kbd>Home</kbd>/<kbd>End</kbd> | Previous / next page, first / last page. Ignored while <kbd>Ctrl</kbd>, <kbd>⌘</kbd> or <kbd>Alt</kbd> is held, so <kbd>⌘</kbd>+<kbd>←</kbd> and <kbd>Alt</kbd>+<kbd>←</kbd> still go Back. |
+  | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>+</kbd> or <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom in / out / reset (only for formats that zoom). |
+  | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>F</kbd> | Open the find bar. |
+  | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>P</kbd> | Print the document (not the surrounding page). Where printing isn't available, or `toolbarItems.print` is `false`, the browser's own print dialog opens as usual. |
+  | <kbd>F</kbd> | Toggle fullscreen (where available and `toolbarItems.fullscreen` isn't `false`). |
+
+  Shortcuts do nothing while you type in an input, textarea, select or editable element.
 - **Touch & trackpad:** pinch to zoom, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+wheel to zoom, swipe left/right to flip pages in paged mode (`gestures`, on by default). A page wider than the viewer (phones, sidebars) is fitted to the width automatically (`initialZoom="auto"`).
 - **Vertical *and* horizontal scrolling** (horizontal kicks in when zoomed or for wide slides).
 
@@ -398,11 +410,12 @@ function Reader({ file }: { file: File }) {
 | Method | Description |
 |---|---|
 | `goToPage(n)`, `nextPage()`, `prevPage()`, `getPage()`, `getPageCount()` | Navigation (1-based; clamped). |
-| `setZoom(z)`, `zoomIn()`, `zoomOut()`, `resetZoom()`, `fitWidth()`, `fitPage()` | Zoom (0.25–4). |
+| `setZoom(z)`, `zoomIn()`, `zoomOut()`, `resetZoom()`, `fitWidth()`, `fitPage()` | Zoom (0.25–4). `fitPage()` scales the page to fit the viewport both ways. |
 | `rotate(delta?)`, `setRotation(0 \| 90 \| 180 \| 270)` | Rotation — PDFs natively, images via CSS; a no-op where unsupported (see `getState().capabilities.rotate`). |
 | `setViewMode('paged' \| 'continuous')`, `toggleViewMode()` | Layout. |
-| `search(query)`, `findNext()`, `findPrev()`, `clearSearch()` | [In-document search](#search-in-document). |
+| `search(query, options?)`, `findNext()`, `findPrev()`, `clearSearch()` | [In-document search](#search-in-document); `options` is `{ caseSensitive?, wholeWord? }`. |
 | `print()`, `download(filename?)` | Same as the toolbar buttons. CSV files and spreadsheets print every loaded row (for spreadsheets, of the current sheet). |
+| `toggleFullscreen()` | Enter / leave fullscreen on the viewer's root element (needs `pagination`). Returns a promise that always resolves: a refused request (for example, no user gesture) is ignored. Call it from a click handler. |
 | `getState()`, `subscribe(listener)` | Read / observe the [viewer state](#createvieweroptions--the-viewer-controller). |
 | `getController()`, `getElement()` | Escape hatches to the core controller and the root element. |
 
@@ -410,7 +423,7 @@ All methods are safe to call before the document has loaded (they no-op). The `V
 
 ### Search in document
 
-With `pagination` on, the toolbar has a **Find** button (also <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd> while the viewer is focused). It opens a find bar with a match counter, next/previous (<kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd>) and close (<kbd>Esc</kbd>). Matches are highlighted; the active one is scrolled into view — and, for PDFs, **pages that are virtualized away are searched too**: the index is built from pdf.js text content for every page, and selecting a match renders that page.
+With `pagination` on, the toolbar has a **Find** button (also <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd> while the viewer is focused). It opens a find bar with a match counter, **match case** (`Aa`) and **whole word** toggles, next/previous (<kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd>) and close (<kbd>Esc</kbd>). Flipping a toggle re-runs the search at once. Whole-word matching understands non-English letters (`café`, `мир`) and treats `_` and digits as part of a word. Matches are highlighted; the active one is scrolled into view — and, for PDFs, **pages that are virtualized away are searched too**: the index is built from pdf.js text content for every page, and selecting a match renders that page.
 
 Programmatic use (React ref or core controller):
 
@@ -418,11 +431,14 @@ Programmatic use (React ref or core controller):
 const total = await viewer.search('quarterly revenue')   // highlights all matches, selects the first
 await viewer.findNext()                                  // wraps around
 await viewer.findPrev()
-viewer.getState().search                                 // { query, status, total, current }
-viewer.clearSearch()
+await viewer.search('Revenue', { caseSensitive: true })  // omitted options keep their current value
+viewer.getState().search                                 // { query, status, total, current, caseSensitive, wholeWord }
+viewer.clearSearch()                                     // clears the query; keeps the two toggles
 ```
 
-Highlights use the CSS Custom Highlight API where available (no DOM changes), falling back to `<mark class="odv-hl">` wrappers — style them with `::highlight(odv-search)` / `::highlight(odv-search-active)` or `.odv-hl` / `.odv-hl-active`. Search is available for every format except images (`getState().capabilities.search`); for spreadsheets it covers the active sheet. The `<SearchBar>` component is exported from `omni-doc-viewer/react` if you want to place it yourself.
+The two toggles live in `getState().search` and survive `clearSearch()` and loading another document.
+
+Highlights use the CSS Custom Highlight API where available (no DOM changes), falling back to `<mark class="odv-hl">` wrappers — style them with `::highlight(odv-search)` / `::highlight(odv-search-active)` or `.odv-hl` / `.odv-hl-active`. Search is available for every format except images (`getState().capabilities.search`); for spreadsheets it covers the active sheet. The `<SearchBar>` component is exported from `omni-doc-viewer/react` if you want to place it yourself: pass `onOptionsChange={(options, query) => viewer.search(query, options)}` to show the toggles (without it they are not rendered).
 
 ### Thumbnails sidebar
 
@@ -476,7 +492,7 @@ Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, 
 />
 ```
 
-`DocViewerLabels` covers every string (toolbar buttons, view-mode toggle, loading/error text, the find bar); `DEFAULT_LABELS` is exported so you can spread and override. A **rotate** button appears automatically for formats that support rotation (PDF, images).
+`DocViewerLabels` covers every string (toolbar buttons such as `fitPage`, `fullscreen` and `exitFullscreen`, view-mode toggle, loading/error text, the find bar including `matchCase` and `wholeWord`); `DEFAULT_LABELS` is exported so you can spread and override. A **rotate** button appears automatically for formats that support rotation (PDF, images).
 
 ---
 
@@ -553,7 +569,7 @@ await viewer.load(file)            // or a URL, Blob, bytes, Response, { base64 
 viewer.nextPage()
 viewer.fitWidth()
 viewer.subscribe((state) => render(state))   // state: page, pageCount, zoom, rotation, viewMode, status, progress, capabilities…
-stage.addEventListener('keydown', (e) => viewer.handleKeyDown(e))
+stage.addEventListener('keydown', (e) => viewer.handleKeyDown(e))   // arrows / Page / Home / End, Ctrl/⌘ + + - 0
 // later
 viewer.destroy()
 ```
@@ -570,12 +586,12 @@ interface ViewerState {
   zoom: number; rotation: 0 | 90 | 180 | 270
   viewMode: 'paged' | 'continuous'
   progress?: { loaded: number; total?: number }
-  search: { query: string; status: 'idle' | 'searching' | 'done'; total: number; current: number }
+  search: { query: string; status: 'idle' | 'searching' | 'done'; total: number; current: number; caseSensitive: boolean; wholeWord: boolean }
   capabilities: { paged: boolean; zoom: boolean; print: boolean; rotate: boolean; search: boolean; thumbnails: boolean; rescale: boolean }
 }
 ```
 
-The controller has the same methods as the React [`ViewerHandle`](#imperative-api-ref) plus `load(source, overrides?)`, `reload()`, `getResult()` and `destroy()`.
+The controller has the same methods as the React [`ViewerHandle`](#imperative-api-ref) (except `toggleFullscreen()`, which is React-level) plus `load(source, overrides?)`, `reload()`, `getResult()` and `destroy()`.
 
 ### `RenderResult`
 
@@ -634,7 +650,7 @@ detectFromBytes(pdfBytes)                     // → 'pdf'  (via "%PDF")
 detectFromBytes(new Uint8Array([0x89,0x50]))  // → 'image' (PNG)
 ```
 
-- OOXML files (`.docx`/`.xlsx`/`.pptx`) are all ZIPs — detection peeks at the internal part names (`word/`, `xl/`, `ppt/`) to tell them apart **without unzipping**.
+- OOXML files (`.docx`/`.xlsx`/`.pptx`) are all ZIPs — detection peeks at the internal part names (`word/`, `xl/`, `ppt/`) to tell them apart **without unzipping**. An OpenDocument spreadsheet (`.ods`) is recognized by its stored `mimetype` entry.
 - Anything that isn't a known binary but looks like text falls back to `'text'`.
 - Legacy `.doc`/`.ppt` throw [`UnsupportedFormatError`](#error-handling); truly unknown input throws `FormatDetectionError`.
 
@@ -852,6 +868,7 @@ try {
 | `PDF_PASSWORD_REQUIRED` | pdf | The PDF is encrypted and no (correct) password was supplied, or the password callback returned `null`. | `{ reason: 'need' \| 'incorrect' \| 'cancelled' }` |
 | `PDF_INVALID` | pdf | pdf.js could not parse the file (corrupt / not a PDF). | `{ cause }` |
 | `OFFICE_ENCRYPTED` | docx, xlsx, pptx | The Office file is password-protected. These can't be opened in the browser; remove the password first. | `{ cause }` when reported by the spreadsheet engine |
+| `XLSX_TOO_LARGE` | xlsx | An OpenDocument spreadsheet repeats cells more than 2 million times (a tiny file can describe billions of cells), which would freeze the tab. | `{ maxCells }` |
 | `DOMException` (`name: 'AbortError'`) | The render was cancelled via `signal`. | Ignore. |
 | `Error` (generic) | Network/`fetch` failure, corrupt file, or engine error. | Retry / show the message. |
 
@@ -1036,7 +1053,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
 
 - **PDF text layer** (on by default) makes PDFs **selectable, searchable, and readable by screen readers** — not just an image of a page.
 - Each PDF page is a labelled region (`role="region"`, `aria-label="Page N"`).
-- Toolbar controls have `aria-label`s and are keyboard-operable; the viewport is focusable and responds to arrow/Page/Home/End keys.
+- Toolbar controls have `aria-label`s and are keyboard-operable; the viewport is focusable and responds to arrow/Page/Home/End keys and the [shortcuts](#page-navigation-pagination).
 - The error state uses `role="alert"`.
 
 ---

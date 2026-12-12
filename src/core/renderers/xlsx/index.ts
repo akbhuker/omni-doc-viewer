@@ -2,6 +2,7 @@ import { RenderError, type Renderer, type SearchProvider } from '../../types'
 import { createVirtualTable, type TableSource, type VirtualTable } from '../../table/VirtualTable'
 import { createTableSearchProvider } from '../../table/search'
 import { tablePrintHtml } from '../../table/print'
+import { assertOdsSize } from './ods'
 
 export const DEFAULT_MAX_ROWS = 200_000
 
@@ -197,6 +198,7 @@ function sheetSource(
 export const render: Renderer = async ({ container, bytes, options, warn }) => {
   const XLSX: any = await import('@e965/xlsx')
   const maxRows = options.xlsx?.maxRows ?? DEFAULT_MAX_ROWS
+  assertOdsSize(XLSX, bytes)
   // sheetRows bounds parsing work/memory; `!fullref` still tells us the real size.
   let wb: any
   try {

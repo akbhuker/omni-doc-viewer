@@ -22,6 +22,12 @@ export function detectFromExtension(nameOrUrl: string): DocType | undefined {
       return 'docx'
     case 'xlsx':
     case 'xls': // legacy binary spreadsheet — SheetJS still parses it
+    case 'xlsm': // macro-enabled / binary / template / OpenDocument spreadsheets: data only,
+    case 'xlsb': // macros are never executed
+    case 'xltx':
+    case 'xltm':
+    case 'ods':
+    case 'fods':
       return 'xlsx'
     case 'pptx':
       return 'pptx'
@@ -88,6 +94,7 @@ const ZIP_INTERNAL_MARKERS: Array<{ marker: string; type: DocType }> = [
   { marker: 'word/', type: 'docx' },
   { marker: 'ppt/', type: 'pptx' },
   { marker: 'xl/', type: 'xlsx' },
+  { marker: 'opendocument.spreadsheet', type: 'xlsx' }, // .ods: stored `mimetype` entry
 ]
 
 // OLE (Compound File Binary) stream names that identify the legacy format.

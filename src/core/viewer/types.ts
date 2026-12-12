@@ -1,6 +1,7 @@
 import type {
   AnyDocType,
   DocSource,
+  SearchOptions,
   FetchOptions,
   RendererLoader,
   RendererRegistration,
@@ -38,6 +39,10 @@ export interface ViewerSearchState {
   total: number
   /** 1-based index of the active match; 0 when none. */
   current: number
+  /** Match case. Kept across `clearSearch()` and new loads. */
+  caseSensitive: boolean
+  /** Match whole words only. Kept across `clearSearch()` and new loads. */
+  wholeWord: boolean
 }
 
 export interface LoadProgress {
@@ -149,8 +154,11 @@ export interface ViewerController {
   setViewMode(mode: ViewMode): void
   toggleViewMode(): void
 
-  /** Search the document; resolves the number of matches. */
-  search(query: string): Promise<number>
+  /**
+   * Search the document; resolves the number of matches. Omitted `options`
+   * keep the current ones (`getState().search.caseSensitive` / `wholeWord`).
+   */
+  search(query: string, options?: Pick<SearchOptions, 'caseSensitive' | 'wholeWord'>): Promise<number>
   findNext(): Promise<void>
   findPrev(): Promise<void>
   clearSearch(): void
@@ -158,7 +166,10 @@ export interface ViewerController {
   print(): void
   download(filename?: string): void
 
-  /** Handle ←/→, PageUp/PageDown, Home/End. Returns true when consumed. */
+  /**
+   * Handle ←/→, PageUp/PageDown, Home/End (without Ctrl/Cmd/Alt) and
+   * Ctrl/Cmd + `+` / `-` / `0` zoom. Returns true when consumed.
+   */
   handleKeyDown(event: KeyboardEvent): boolean
 
   destroy(): void

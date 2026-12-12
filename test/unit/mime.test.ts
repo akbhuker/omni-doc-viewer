@@ -8,6 +8,16 @@ describe('docTypeFromMime', () => {
     expect(docTypeFromMime('application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe('docx')
     expect(docTypeFromMime('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).toBe('xlsx')
     expect(docTypeFromMime('application/vnd.ms-excel')).toBe('xlsx')
+    for (const mime of [
+      'application/vnd.oasis.opendocument.spreadsheet',
+      'application/vnd.oasis.opendocument.spreadsheet-flat-xml',
+      'application/vnd.ms-excel.sheet.macroenabled.12',
+      'application/vnd.ms-excel.sheet.binary.macroenabled.12',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.template',
+      'application/vnd.ms-excel.template.macroenabled.12',
+    ]) {
+      expect(docTypeFromMime(mime), mime).toBe('xlsx')
+    }
     expect(docTypeFromMime('application/vnd.openxmlformats-officedocument.presentationml.presentation')).toBe('pptx')
     expect(docTypeFromMime('image/png')).toBe('image')
     expect(docTypeFromMime('image/svg+xml')).toBe('image')

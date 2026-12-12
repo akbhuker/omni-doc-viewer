@@ -53,7 +53,22 @@ export function fold(s: string): string {
   return out
 }
 
-const WORD_CHAR = /[\p{L}\p{N}_]/u
+// Letters, digits, combining marks (a decomposed accent stays with its letter) and `_`.
+const WORD_CHAR = /[\p{L}\p{N}\p{M}_]/u
+
+/** The code point ending just before `at` ('' at the start); keeps surrogate pairs whole. */
+function charBefore(text: string, at: number): string {
+  if (at <= 0) return ''
+  const low = text.charCodeAt(at - 1)
+  const high = at >= 2 ? text.charCodeAt(at - 2) : 0
+  return low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff ? text.slice(at - 2, at) : text[at - 1]!
+}
+
+/** The code point starting at `at` ('' at the end). */
+function charAfter(text: string, at: number): string {
+  const cp = text.codePointAt(at)
+  return cp === undefined ? '' : String.fromCodePoint(cp)
+}
 
 export function findMatches(index: TextIndex, query: string, options: FindOptions = {}): IndexMatch[] {
   if (!query || !query.trim()) return []
@@ -66,8 +81,8 @@ export function findMatches(index: TextIndex, query: string, options: FindOption
     if (at < 0) break
     const end = at + needle.length
     if (options.wholeWord) {
-      const before = at > 0 ? hay[at - 1]! : ''
-      const after = end < hay.length ? hay[end]! : ''
+      const before = charBefore(hay, at)
+      const after = charAfter(hay, end)
       if (WORD_CHAR.test(before) || WORD_CHAR.test(after)) {
         from = at + 1
         continue

@@ -236,7 +236,7 @@ function App() {
                 <span className="s-name">Upload</span>
                 <input
                   type="file"
-                  accept=".pdf,.docx,.xlsx,.pptx,.xls,.png,.jpg,.jpeg,.gif,.webp,.svg,.bmp,.avif,.txt,.md,.markdown,.csv,.tsv,.log,.json,.html,.htm,.js,.ts,.tsx,.py,.xml,.yaml,.yml,.css,.sql,.sh,.mp4,.webm,.mp3,.wav,.ogg,.m4a"
+                  accept=".pdf,.docx,.xlsx,.pptx,.xls,.xlsm,.xlsb,.xltx,.xltm,.ods,.fods,.png,.jpg,.jpeg,.gif,.webp,.svg,.bmp,.avif,.txt,.md,.markdown,.csv,.tsv,.log,.json,.html,.htm,.js,.ts,.tsx,.py,.xml,.yaml,.yml,.css,.sql,.sh,.mp4,.webm,.mp3,.wav,.ogg,.m4a"
                   onChange={(e) => {
                     const f = e.target.files?.[0]
                     if (f) pick(f, null)

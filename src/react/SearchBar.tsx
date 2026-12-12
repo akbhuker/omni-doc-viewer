@@ -8,6 +8,8 @@ export interface SearchBarLabels {
   previousMatch: string
   close: string
   noMatches: string
+  matchCase: string
+  wholeWord: string
   matches: (current: number, total: number) => string
 }
 
@@ -17,12 +19,20 @@ export const DEFAULT_SEARCH_LABELS: SearchBarLabels = {
   previousMatch: 'Previous match',
   close: 'Close search',
   noMatches: 'No matches',
+  matchCase: 'Match case',
+  wholeWord: 'Whole word',
   matches: (current, total) => `${current} / ${total}`,
 }
 
 export interface SearchBarProps {
   state: ViewerSearchState
   onQuery: (query: string) => void
+  /**
+   * Shows the match-case / whole-word toggles. Called when one is flipped with
+   * the new options and the current input text (any pending debounce is
+   * flushed): re-run the search with both.
+   */
+  onOptionsChange?: (options: { caseSensitive: boolean; wholeWord: boolean }, query: string) => void
   onNext: () => void
   onPrev: () => void
   onClose: () => void
@@ -36,6 +46,7 @@ export interface SearchBarProps {
 export function SearchBar({
   state,
   onQuery,
+  onOptionsChange,
   onNext,
   onPrev,
   onClose,
@@ -56,6 +67,13 @@ export function SearchBar({
   const schedule = (value: string) => {
     clearTimeout(timer.current)
     timer.current = setTimeout(() => onQuery(value), debounceMs)
+  }
+
+  const caseSensitive = !!state.caseSensitive
+  const wholeWord = !!state.wholeWord
+  const toggle = (next: { caseSensitive: boolean; wholeWord: boolean }) => {
+    clearTimeout(timer.current)
+    onOptionsChange?.(next, draft)
   }
 
   const showCount = state.status === 'done' && state.query.trim() !== ''
@@ -87,6 +105,30 @@ export function SearchBar({
           }
         }}
       />
+      {onOptionsChange && (
+        <>
+          <button
+            type="button"
+            className={`odv-pg-btn odv-sb-toggle${caseSensitive ? ' is-active' : ''}`}
+            onClick={() => toggle({ caseSensitive: !caseSensitive, wholeWord })}
+            aria-pressed={caseSensitive}
+            aria-label={t.matchCase}
+            title={t.matchCase}
+          >
+            <span aria-hidden="true">Aa</span>
+          </button>
+          <button
+            type="button"
+            className={`odv-pg-btn odv-sb-toggle${wholeWord ? ' is-active' : ''}`}
+            onClick={() => toggle({ caseSensitive, wholeWord: !wholeWord })}
+            aria-pressed={wholeWord}
+            aria-label={t.wholeWord}
+            title={t.wholeWord}
+          >
+            <span aria-hidden="true" className="odv-sb-word">ab</span>
+          </button>
+        </>
+      )}
       <span className={`odv-sb-count${showCount && !state.total ? ' is-empty' : ''}`} aria-live="polite">
         {state.status === 'searching' ? '…' : count}
       </span>

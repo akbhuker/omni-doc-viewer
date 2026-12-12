@@ -136,6 +136,59 @@ describe('createViewer — navigation', () => {
     expect(viewer.getPage()).toBe(1)
     expect(viewer.handleKeyDown(key('a'))).toBe(false)
   })
+
+  it('ignores navigation keys while ctrl / meta / alt is held (browser Back, etc.)', async () => {
+    const { host, scroller } = mount()
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes)
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      for (const k of ['ArrowRight', 'ArrowLeft', 'PageDown', 'PageUp', 'Home', 'End']) {
+        const e = new KeyboardEvent('keydown', { key: k, cancelable: true, ...mod })
+        expect(viewer.handleKeyDown(e), `${k} ${Object.keys(mod)}`).toBe(false)
+        expect(e.defaultPrevented).toBe(false)
+      }
+    }
+    expect(viewer.getPage()).toBe(1)
+    // Shift still works (e.g. Shift+PageDown).
+    expect(viewer.handleKeyDown(new KeyboardEvent('keydown', { key: 'PageDown', shiftKey: true, cancelable: true }))).toBe(true)
+    expect(viewer.getPage()).toBe(2)
+  })
+
+  it('zooms with Ctrl/Cmd + + / = / - / 0 and swallows the browser default', async () => {
+    const { host, scroller } = mount()
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes)
+    const press = (key: string, mod: 'ctrlKey' | 'metaKey' = 'ctrlKey') => {
+      const e = new KeyboardEvent('keydown', { key, cancelable: true, [mod]: true })
+      return { handled: viewer!.handleKeyDown(e), prevented: e.defaultPrevented }
+    }
+    expect(press('+')).toEqual({ handled: true, prevented: true })
+    expect(viewer.getState().zoom).toBe(1.2)
+    expect(press('=', 'metaKey')).toEqual({ handled: true, prevented: true })
+    expect(viewer.getState().zoom).toBe(1.4)
+    expect(press('-')).toEqual({ handled: true, prevented: true })
+    expect(press('-', 'metaKey').handled).toBe(true)
+    expect(viewer.getState().zoom).toBe(1)
+    press('+')
+    expect(press('0')).toEqual({ handled: true, prevented: true })
+    expect(viewer.getState().zoom).toBe(1)
+    // Without the modifier these keys are not ours.
+    expect(viewer.handleKeyDown(new KeyboardEvent('keydown', { key: '+', cancelable: true }))).toBe(false)
+    expect(viewer.getState().zoom).toBe(1)
+  })
+
+  it('leaves Ctrl +/-/0 to the browser when the document cannot zoom', async () => {
+    const { host, scroller } = mount()
+    fake.impl.mockImplementationOnce(async (options) => {
+      const r = await fake.impl.getMockImplementation()!(options)
+      return { ...r, type: 'video', meta: { type: 'video', pageCount: 1 }, pages: undefined, search: undefined }
+    })
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes, { type: 'video' })
+    const e = new KeyboardEvent('keydown', { key: '+', ctrlKey: true, cancelable: true })
+    expect(viewer.handleKeyDown(e)).toBe(false)
+    expect(e.defaultPrevented).toBe(false)
+  })
 })
 
 describe('createViewer — zoom & rotation', () => {
@@ -285,6 +338,75 @@ describe('createViewer — search', () => {
     viewer.clearSearch()
     expect(provider.clear).toHaveBeenCalled()
     expect(viewer.getState().search).toMatchObject({ query: '', total: 0, current: 0, status: 'idle' })
+  })
+
+  describe('options', () => {
+    const makeProvider = () => ({
+      search: vi.fn(async (q: string) => ({ query: q, total: 1, matches: [{ page: 1, locator: 0 }] })),
+      select: vi.fn(async () => ({ page: 1 })),
+      clear: vi.fn(),
+    })
+    /** The next `loads` renders carry this search provider. */
+    const withProvider = (provider: ReturnType<typeof makeProvider>, loads = 1) => {
+      const base = fake.impl.getMockImplementation()!
+      for (let i = 0; i < loads; i++) {
+        fake.impl.mockImplementationOnce(async (options) => {
+          const r = await base(options)
+          return { ...r, search: provider }
+        })
+      }
+    }
+
+    it('passes caseSensitive / wholeWord to the provider and keeps them in state', async () => {
+      const { host, scroller } = mount()
+      const provider = makeProvider()
+      withProvider(provider)
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+      await viewer.load(bytes, { type: 'pdf' })
+      expect(viewer.getState().search).toMatchObject({ caseSensitive: false, wholeWord: false })
+
+      await viewer.search('fox')
+      expect(provider.search).toHaveBeenLastCalledWith('fox', { caseSensitive: false, wholeWord: false })
+
+      await viewer.search('fox', { caseSensitive: true })
+      expect(provider.search).toHaveBeenLastCalledWith('fox', { caseSensitive: true, wholeWord: false })
+      expect(viewer.getState().search).toMatchObject({ query: 'fox', caseSensitive: true, wholeWord: false })
+
+      // Omitted options keep the current ones.
+      await viewer.search('dog')
+      expect(provider.search).toHaveBeenLastCalledWith('dog', { caseSensitive: true, wholeWord: false })
+
+      await viewer.search('dog', { wholeWord: true })
+      expect(provider.search).toHaveBeenLastCalledWith('dog', { caseSensitive: true, wholeWord: true })
+      await viewer.search('dog', { caseSensitive: false, wholeWord: false })
+      expect(viewer.getState().search).toMatchObject({ caseSensitive: false, wholeWord: false })
+    })
+
+    it('clearSearch and a new load keep the toggles but drop the query', async () => {
+      const { host, scroller } = mount()
+      const provider = makeProvider()
+      withProvider(provider, 2)
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+      await viewer.load(bytes, { type: 'pdf' })
+      await viewer.search('fox', { caseSensitive: true, wholeWord: true })
+      viewer.clearSearch()
+      expect(viewer.getState().search).toEqual({
+        query: '', status: 'idle', total: 0, current: 0, caseSensitive: true, wholeWord: true,
+      })
+      await viewer.search('fox')
+      await viewer.load(bytes, { type: 'pdf' })
+      expect(viewer.getState().search).toEqual({
+        query: '', status: 'idle', total: 0, current: 0, caseSensitive: true, wholeWord: true,
+      })
+    })
+
+    it('remembers the toggles even when the document has no search provider', async () => {
+      const { host, scroller } = mount()
+      viewer = createViewer({ host, scrollElement: scroller })
+      await viewer.load(bytes)
+      await viewer.search('x', { wholeWord: true })
+      expect(viewer.getState().search).toMatchObject({ query: 'x', wholeWord: true, caseSensitive: false })
+    })
   })
 
   it('resolves 0 and marks the capability false when the renderer has no search', async () => {
@@ -553,7 +675,8 @@ describe('createViewer — formats paged by the renderer (spreadsheets)', () => 
 
     viewer.goToPage(2)
     await vi.waitFor(() => expect(provider.search).toHaveBeenCalledTimes(2))
-    expect(provider.search).toHaveBeenLastCalledWith('fox')
+    // The re-run keeps the find bar's options.
+    expect(provider.search).toHaveBeenLastCalledWith('fox', { caseSensitive: false, wholeWord: false })
     await new Promise((r) => setTimeout(r, 20))
     expect(provider.search).toHaveBeenCalledTimes(2) // no recursion
     expect(viewer.getState().search).toMatchObject({ query: 'fox', total: 2, current: 1 })

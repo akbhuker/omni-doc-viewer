@@ -8,6 +8,9 @@ export interface DocViewerLabels {
   zoomOut: string
   resetZoom: string
   fitWidth: string
+  fitPage: string
+  fullscreen: string
+  exitFullscreen: string
   rotate: string
   thumbnails: string
   pageLabel: (page: number) => string
@@ -26,6 +29,8 @@ export interface DocViewerLabels {
   previousMatch: string
   closeSearch: string
   noMatches: string
+  matchCase: string
+  wholeWord: string
   matches: (current: number, total: number) => string
   passwordTitle: string
   passwordIncorrect: string
@@ -43,6 +48,9 @@ export const DEFAULT_LABELS: DocViewerLabels = {
   zoomOut: 'Zoom out',
   resetZoom: 'Reset zoom',
   fitWidth: 'Fit width',
+  fitPage: 'Fit page',
+  fullscreen: 'Fullscreen',
+  exitFullscreen: 'Exit fullscreen',
   rotate: 'Rotate',
   thumbnails: 'Thumbnails',
   pageLabel: (page) => `Page ${page}`,
@@ -61,6 +69,8 @@ export const DEFAULT_LABELS: DocViewerLabels = {
   previousMatch: 'Previous match',
   closeSearch: 'Close search',
   noMatches: 'No matches',
+  matchCase: 'Match case',
+  wholeWord: 'Whole word',
   matches: (current, total) => `${current} / ${total}`,
   passwordTitle: 'This document is password-protected',
   passwordIncorrect: 'Incorrect password, please try again',
