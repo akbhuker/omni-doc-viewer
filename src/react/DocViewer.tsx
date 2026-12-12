@@ -83,8 +83,9 @@ export interface DocViewerProps extends RenderTuning {
   /** Initial layout when `pagination` is on. Default `'paged'` (one page at a time). */
   initialViewMode?: ViewMode
   /**
-   * Zoom after load: a factor, `'fit-width'`, or `'auto'` (fit width in
-   * containers narrower than 600px — phones, sidebars). Default `'auto'`.
+   * Zoom after load: a factor (honoured literally), `'fit-width'`, or `'auto'`
+   * (fit width only when the page is wider than the viewer, never enlarging).
+   * Default `'auto'`.
    */
   initialZoom?: number | 'fit-width' | 'auto'
   /**

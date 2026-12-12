@@ -55,6 +55,23 @@ const TABLE_CSS = `
   background:var(--odv-surface-alt,#f6f8fa);border:1px solid var(--odv-border,#e2e5ea);border-top:0}
 `
 
+/**
+ * Horizontal merges as lookups keyed `"row:col"`: `spanAt` gives an anchor's
+ * colspan, `covered` the cells swallowed by a span (not rendered).
+ */
+export function buildMergeMaps(merges: TableSource['merges']): { spanAt: Map<string, number>; covered: Set<string> } {
+  const spanAt = new Map<string, number>()
+  const covered = new Set<string>()
+  for (const m of merges ?? []) {
+    if (m.cols <= 1) continue
+    for (let r = m.r; r < m.r + m.rows; r++) {
+      spanAt.set(`${r}:${m.c}`, m.cols)
+      for (let c = m.c + 1; c < m.c + m.cols; c++) covered.add(`${r}:${c}`)
+    }
+  }
+  return { spanAt, covered }
+}
+
 /** Nearest scrollable ancestor, or null. */
 function scrollParent(el: HTMLElement): HTMLElement | null {
   let p = el.parentElement
@@ -126,6 +143,7 @@ export function createVirtualTable(host: HTMLElement, source: TableSource, opts:
     for (let c = 0; c < source.colCount; c++) {
       const th = document.createElement('th')
       th.scope = 'col'
+      th.dataset.col = String(c)
       th.textContent = source.header[c] ?? ''
       th.style.height = `${rowHeight}px`
       tr.appendChild(th)
@@ -134,15 +152,7 @@ export function createVirtualTable(host: HTMLElement, source: TableSource, opts:
   }
 
   // Horizontal merges: anchor → colspan, covered cells skipped.
-  const spanAt = new Map<string, number>()
-  const covered = new Set<string>()
-  for (const m of source.merges ?? []) {
-    if (m.cols <= 1) continue
-    for (let r = m.r; r < m.r + m.rows; r++) {
-      spanAt.set(`${r}:${m.c}`, m.cols)
-      for (let c = m.c + 1; c < m.c + m.cols; c++) covered.add(`${r}:${c}`)
-    }
-  }
+  const { spanAt, covered } = buildMergeMaps(source.merges)
 
   const listeners = new Set<() => void>()
   let range: [number, number] = [0, 0]
@@ -193,6 +203,7 @@ export function createVirtualTable(host: HTMLElement, source: TableSource, opts:
       for (let c = 0; c < source.colCount; c++) {
         if (covered.has(`${rowIndex}:${c}`)) continue
         const td = document.createElement('td')
+        td.dataset.col = String(c)
         const span = spanAt.get(`${rowIndex}:${c}`)
         if (span) td.colSpan = span
         td.textContent = cells[c] ?? ''

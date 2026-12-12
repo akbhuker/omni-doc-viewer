@@ -1,5 +1,6 @@
-import { detect } from './detect'
-import { detectionRegistry, resolveRendererLoader } from './registry'
+import { detect, encryptedOfficeError } from './detect'
+import { isEncryptedOfficePackage } from './ole'
+import { detectionRegistry, getRegisteredRenderers, resolveRendererLoader } from './registry'
 import { normalizeSource } from './source'
 import { setStyleNonce } from './styles'
 import { applyTheme } from './theme'
@@ -58,6 +59,17 @@ export async function renderDocument(options: RenderOptions): Promise<RenderResu
         renderers = { ...renderers, __fallback: options.fallback }
         docType = '__fallback'
       } else docType = options.fallback
+    }
+    // Password-protected OOXML is an OLE wrapper the built-in renderers can't
+    // parse. Fail clearly unless the caller supplies their own renderer (which
+    // may decrypt). Deliberately outside the `fallback` handling above.
+    if (
+      (docType === 'docx' || docType === 'xlsx' || docType === 'pptx') &&
+      !renderers?.[docType] &&
+      !getRegisteredRenderers().has(docType) &&
+      isEncryptedOfficePackage(bytes)
+    ) {
+      throw encryptedOfficeError(docType)
     }
     const loader = resolveRendererLoader(docType, renderers)
     if (!loader) {

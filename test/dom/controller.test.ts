@@ -1,5 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createFakeRenderDocument } from '../helpers/fake-render'
+
+const printSpy = vi.hoisted(() => vi.fn())
+vi.mock('../../src/core/viewer/print', () => ({ printDocument: printSpy }))
 
 const fake = createFakeRenderDocument({ pages: 3, width: 800, height: 1000 })
 vi.mock('../../src/core/render', () => ({
@@ -372,19 +375,83 @@ describe('createViewer — mobile defaults', () => {
     expect(viewer.getState().zoom).toBe(0.75)
   })
 
-  it("initialZoom: 'auto' fits width only in narrow containers", async () => {
-    const narrow = mount()
-    Object.defineProperty(narrow.scroller, 'clientWidth', { value: 400, configurable: true })
-    viewer = createViewer({ host: narrow.host, scrollElement: narrow.scroller, pagination: true, initialZoom: 'auto' })
-    await viewer.load(bytes)
-    expect(viewer.getState().zoom).toBe(0.46) // (400-36)/800 → 0.455 → 0.46
-    viewer.destroy()
+  it("initialZoom: 'auto' fits only when the page is wider than the available width", async () => {
+    // Page is 800 wide; available width is clientWidth - 36.
+    const cases: Array<[number, number]> = [
+      [400, 0.46], // (400-36)/800 = 0.455
+      [700, 0.83], // wide enough for the old 600px threshold, still overflows
+      [836, 1], // fits exactly
+      [1200, 1], // never enlarged
+    ]
+    for (const [width, zoom] of cases) {
+      const m = mount()
+      Object.defineProperty(m.scroller, 'clientWidth', { value: width, configurable: true })
+      viewer = createViewer({ host: m.host, scrollElement: m.scroller, pagination: true, initialZoom: 'auto' })
+      await viewer.load(bytes)
+      expect(viewer.getState().zoom, `clientWidth ${width}`).toBe(zoom)
+      viewer.destroy()
+    }
+  })
 
-    const wide = mount()
-    Object.defineProperty(wide.scroller, 'clientWidth', { value: 1200, configurable: true })
-    viewer = createViewer({ host: wide.host, scrollElement: wide.scroller, pagination: true, initialZoom: 'auto' })
+  it('an explicit numeric initialZoom is honoured literally', async () => {
+    const m = mount()
+    Object.defineProperty(m.scroller, 'clientWidth', { value: 300, configurable: true })
+    viewer = createViewer({ host: m.host, scrollElement: m.scroller, pagination: true, initialZoom: 2 })
     await viewer.load(bytes)
-    expect(viewer.getState().zoom).toBe(1)
+    expect(viewer.getState().zoom).toBe(2)
+  })
+})
+
+describe('createViewer — page width cap', () => {
+  it('lifts the page max-width cap on the host while paginating, and removes it on destroy', async () => {
+    const { host, scroller } = mount()
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    expect(host.style.getPropertyValue('--odv-page-max-width')).toBe('none')
+    viewer.destroy()
+    expect(host.style.getPropertyValue('--odv-page-max-width')).toBe('')
+  })
+
+  it('leaves the cap alone in plain (non-pagination) mode', () => {
+    const { host, scroller } = mount()
+    viewer = createViewer({ host, scrollElement: scroller, pagination: false })
+    expect(host.style.getPropertyValue('--odv-page-max-width')).toBe('')
+  })
+})
+
+describe('createViewer — natural size', () => {
+  it("measures the page element, not a picture inside it", async () => {
+    const { host, scroller } = mount()
+    fake.impl.mockImplementationOnce(async (options) => {
+      const r = await fake.impl.getMockImplementation()!(options)
+      const page = r.pages![0]!
+      // A DOCX-like page holding a small embedded picture.
+      const img = document.createElement('img')
+      Object.defineProperty(img, 'naturalWidth', { value: 100 })
+      Object.defineProperty(img, 'naturalHeight', { value: 50 })
+      page.replaceChildren(img)
+      page.getBoundingClientRect = () => ({ width: 1200, height: 1600, top: 0, left: 0, right: 1200, bottom: 1600, x: 0, y: 0, toJSON() {} }) as DOMRect
+      return r
+    })
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes, { type: 'docx' })
+    viewer.fitWidth() // (636-36) / 1200
+    expect(viewer.getState().zoom).toBe(0.5)
+  })
+
+  it('divides the measured rect by the current zoom', async () => {
+    const { host, scroller } = mount()
+    let rectWidth = 1200
+    fake.impl.mockImplementationOnce(async (options) => {
+      const r = await fake.impl.getMockImplementation()!(options)
+      r.pages![0]!.getBoundingClientRect = () => ({ width: rectWidth, height: 1000, top: 0, left: 0, right: rectWidth, bottom: 1000, x: 0, y: 0, toJSON() {} }) as DOMRect
+      return r
+    })
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes, { type: 'docx' })
+    viewer.setZoom(2)
+    rectWidth = 2400 // layout reflects the CSS zoom
+    viewer.fitWidth() // natural 1200 -> 0.5
+    expect(viewer.getState().zoom).toBe(0.5)
   })
 })
 
@@ -419,5 +486,319 @@ describe('createViewer — per-format capabilities', () => {
     viewer = createViewer({ host, scrollElement: scroller, pagination: true })
     await viewer.load(bytes, { type: 'image' })
     expect(viewer.getState().capabilities).toMatchObject({ paged: false, zoom: true, print: true, rotate: true })
+  })
+})
+
+describe('createViewer — formats paged by the renderer (spreadsheets)', () => {
+  function sheets(extra: Record<string, unknown> = {}) {
+    const goToPage = vi.fn()
+    fake.impl.mockImplementationOnce(async (options) => {
+      const r = await fake.impl.getMockImplementation()!(options)
+      return { ...r, type: 'xlsx', meta: { type: 'xlsx', pageCount: 3 }, pages: undefined, goToPage, ...extra }
+    })
+    return goToPage
+  }
+
+  it('uses meta.pageCount when the renderer exposes no page elements', async () => {
+    const { host, scroller } = mount()
+    const goToPage = sheets()
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes, { type: 'xlsx' })
+    expect(viewer.getState()).toMatchObject({ pageCount: 3, page: 1 })
+    expect(viewer.getState().capabilities.paged).toBe(true)
+    viewer.goToPage(2)
+    expect(viewer.getPage()).toBe(2)
+    expect(goToPage).toHaveBeenCalledWith(2)
+    viewer.goToPage(9)
+    expect(viewer.getPage()).toBe(3)
+  })
+
+  it('treats the renderer onNavigate as a page change', async () => {
+    const { host, scroller } = mount()
+    sheets()
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes, { type: 'xlsx' })
+    const onNavigate = fake.impl.mock.calls.at(-1)![0].onNavigate!
+    onNavigate(3)
+    expect(viewer.getPage()).toBe(3)
+  })
+
+  it('falls back to a single page when there is neither pages nor meta.pageCount', async () => {
+    const { host, scroller } = mount()
+    fake.impl.mockImplementationOnce(async (options) => {
+      const r = await fake.impl.getMockImplementation()!(options)
+      return { ...r, type: 'text', meta: { type: 'text' }, pages: undefined }
+    })
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes, { type: 'text' })
+    expect(viewer.getState().pageCount).toBe(1)
+  })
+
+  it('re-runs the active search when the sheet changes, without looping', async () => {
+    const { host, scroller } = mount()
+    let active = 1
+    const provider = {
+      search: vi.fn(async (q: string) => ({ query: q, total: 2, matches: [] })),
+      select: vi.fn(async () => ({ page: active, element: undefined as unknown as Element })),
+      clear: vi.fn(),
+    }
+    const goToPage = vi.fn((n: number) => {
+      active = n
+    })
+    sheets({ search: provider, goToPage })
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes, { type: 'xlsx' })
+    await viewer.search('fox')
+    expect(provider.search).toHaveBeenCalledTimes(1)
+
+    viewer.goToPage(2)
+    await vi.waitFor(() => expect(provider.search).toHaveBeenCalledTimes(2))
+    expect(provider.search).toHaveBeenLastCalledWith('fox')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(provider.search).toHaveBeenCalledTimes(2) // no recursion
+    expect(viewer.getState().search).toMatchObject({ query: 'fox', total: 2, current: 1 })
+
+    viewer.goToPage(2) // same page: nothing to refresh
+    await new Promise((r) => setTimeout(r, 20))
+    expect(provider.search).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not search on page change when no query is active', async () => {
+    const { host, scroller } = mount()
+    const provider = { search: vi.fn(async (q: string) => ({ query: q, total: 0, matches: [] })), select: vi.fn(), clear: vi.fn() }
+    sheets({ search: provider })
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes, { type: 'xlsx' })
+    viewer.goToPage(2)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(provider.search).not.toHaveBeenCalled()
+  })
+})
+
+describe('createViewer — print', () => {
+  it("passes the renderer's printable HTML through", async () => {
+    const { host, scroller } = mount()
+    printSpy.mockClear()
+    fake.impl.mockImplementationOnce(async (options) => {
+      const r = await fake.impl.getMockImplementation()!(options)
+      return { ...r, getPrintHtml: () => '<table></table>' }
+    })
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes, { type: 'xlsx' })
+    viewer.print()
+    expect(printSpy).toHaveBeenCalledWith(expect.objectContaining({ printHtml: '<table></table>' }))
+  })
+
+  it('passes undefined when the renderer has none', async () => {
+    const { host, scroller } = mount()
+    printSpy.mockClear()
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+    await viewer.load(bytes)
+    viewer.print()
+    expect(printSpy.mock.calls[0]![0].printHtml).toBeUndefined()
+  })
+})
+
+describe('createViewer — keeping a fitted zoom fitted', () => {
+  class FakeResizeObserver {
+    static instances: FakeResizeObserver[] = []
+    disconnected = false
+    observed: Element[] = []
+    constructor(private cb: () => void) {
+      FakeResizeObserver.instances.push(this)
+    }
+    observe(el: Element) {
+      this.observed.push(el)
+    }
+    unobserve() {}
+    disconnect() {
+      this.disconnected = true
+    }
+    fire() {
+      this.cb()
+    }
+  }
+  const live = () => FakeResizeObserver.instances.filter((o) => !o.disconnected && o.observed.length)
+  const fireResize = () => live().forEach((o) => o.fire())
+  function resizeTo(scroller: HTMLElement, w: number, o: { offset?: boolean } = {}) {
+    Object.defineProperty(scroller, 'clientWidth', { value: w, configurable: true })
+    if (o.offset !== false) Object.defineProperty(scroller, 'offsetWidth', { value: w, configurable: true })
+  }
+  /** Mount with a given width (offsetWidth tracks clientWidth). */
+  function mountAt(w: number) {
+    const m = mount()
+    resizeTo(m.scroller, w)
+    return m
+  }
+
+  beforeEach(() => {
+    FakeResizeObserver.instances = []
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  /** Next load renders `n` pages of the given width (canvas is the fallback size source). */
+  function nextDoc(width: number, extra: Record<string, unknown> = {}) {
+    fake.impl.mockImplementationOnce(async (options) => {
+      const r = await fake.impl.getMockImplementation()!(options)
+      r.pages!.forEach((p) => (p.querySelector('canvas')!.width = width))
+      return { ...r, ...extra }
+    })
+  }
+
+  it("'auto' re-fits when the scroller width changes (shrinks, then returns to 100%)", async () => {
+    const { host, scroller } = mountAt(1200)
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'auto' })
+    await viewer.load(bytes)
+    expect(viewer.getState().zoom).toBe(1)
+    resizeTo(scroller, 436)
+    fireResize()
+    expect(viewer.getState().zoom).toBe(0.5) // 400 / 800
+    resizeTo(scroller, 1200)
+    fireResize()
+    expect(viewer.getState().zoom).toBe(1) // never enlarged past 1
+  })
+
+  it("'fit-width' re-fits on resize and may enlarge", async () => {
+    const { host, scroller } = mountAt(636)
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'fit-width' })
+    await viewer.load(bytes)
+    expect(viewer.getState().zoom).toBe(0.75)
+    resizeTo(scroller, 1636)
+    fireResize()
+    expect(viewer.getState().zoom).toBe(2) // 1600 / 800
+  })
+
+  it('ignores resizes that only change clientWidth (scrollbar appearing)', async () => {
+    const { host, scroller } = mountAt(436)
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'auto' })
+    await viewer.load(bytes)
+    expect(viewer.getState().zoom).toBe(0.5)
+    resizeTo(scroller, 421, { offset: false }) // 15px scrollbar: offsetWidth stays 436
+    fireResize()
+    expect(viewer.getState().zoom).toBe(0.5)
+  })
+
+  it('a manual zoom stops re-fitting (setZoom, zoomIn, zoomOut, resetZoom, fitPage)', async () => {
+    const actions: Array<[string, (v: ViewerController) => void]> = [
+      ['setZoom', (v) => v.setZoom(1.5)],
+      ['zoomIn', (v) => v.zoomIn()],
+      ['zoomOut', (v) => v.zoomOut()],
+      ['resetZoom', (v) => v.resetZoom()],
+      ['fitPage', (v) => v.fitPage()],
+    ]
+    for (const [name, act] of actions) {
+      const { host, scroller } = mountAt(436)
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'auto' })
+      await viewer.load(bytes)
+      act(viewer)
+      const before = viewer.getState().zoom
+      resizeTo(scroller, 1636)
+      fireResize()
+      expect(viewer.getState().zoom, name).toBe(before)
+      viewer.destroy()
+    }
+  })
+
+  it('an explicit fitWidth() turns fit mode on again', async () => {
+    const { host, scroller } = mountAt(1200)
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'auto' })
+    await viewer.load(bytes)
+    viewer.setZoom(1.5)
+    viewer.fitWidth() // (1200-36)/800 = 1.455 → 1.46
+    expect(viewer.getState().zoom).toBe(1.46)
+    resizeTo(scroller, 636)
+    fireResize()
+    expect(viewer.getState().zoom).toBe(0.75)
+  })
+
+  it('does not re-fit when initialZoom is numeric or unset', async () => {
+    for (const initialZoom of [undefined, 1] as const) {
+      const { host, scroller } = mountAt(436)
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom })
+      await viewer.load(bytes)
+      resizeTo(scroller, 1636)
+      fireResize()
+      expect(viewer.getState().zoom).toBe(1)
+      expect(live()).toHaveLength(0)
+      viewer.destroy()
+    }
+  })
+
+  it('re-fits after a rotation changes the page box', async () => {
+    const { host, scroller } = mountAt(836) // 800-wide page fits at 1
+    const rotate = vi.fn(async () => {
+      // Landscape now: the page is 1000 wide.
+      host.querySelectorAll('canvas').forEach((c) => (c.width = 1000))
+    })
+    nextDoc(800, { rotate })
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'auto' })
+    await viewer.load(bytes)
+    expect(viewer.getState().zoom).toBe(1)
+    viewer.rotate(90)
+    await vi.waitFor(() => expect(viewer!.getState().zoom).toBe(0.8)) // 800 / 1000
+  })
+
+  it('disconnects the observer on destroy and when a new document loads', async () => {
+    const { host, scroller } = mountAt(1200)
+    viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'auto' })
+    await viewer.load(bytes)
+    const first = live().at(-1)!
+    expect(first.observed).toContain(scroller)
+    await viewer.load(bytes)
+    expect(first.disconnected).toBe(true)
+    const second = live().at(-1)!
+    viewer.destroy()
+    expect(second.disconnected).toBe(true)
+  })
+
+  describe('zoom between loads', () => {
+    it("'auto' computes afresh for every document: wide, then narrow", async () => {
+      const { host, scroller } = mountAt(436)
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'auto' })
+      await viewer.load(bytes)
+      expect(viewer.getState().zoom).toBe(0.5)
+      nextDoc(300)
+      await viewer.load(bytes)
+      expect(viewer.getState().zoom).toBe(1)
+      expect(host.style.getPropertyValue('zoom')).toBe('1')
+    })
+
+    it("'auto' ignores a manual zoom made on the previous document", async () => {
+      const { host, scroller } = mountAt(436)
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'auto' })
+      await viewer.load(bytes)
+      viewer.setZoom(2.5)
+      await viewer.load(bytes)
+      expect(viewer.getState().zoom).toBe(0.5)
+      nextDoc(300)
+      viewer.setZoom(3)
+      await viewer.load(bytes)
+      expect(viewer.getState().zoom).toBe(1)
+    })
+
+    it("'auto' returns to 1 for formats without pages after an automatic fit", async () => {
+      const { host, scroller } = mountAt(436)
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 'auto' })
+      await viewer.load(bytes)
+      expect(viewer.getState().zoom).toBe(0.5)
+      fake.impl.mockImplementationOnce(async (options) => {
+        const r = await fake.impl.getMockImplementation()!(options)
+        return { ...r, type: 'text', meta: { type: 'text' }, pages: undefined }
+      })
+      await viewer.load(bytes, { type: 'text' })
+      expect(viewer.getState().zoom).toBe(1)
+    })
+
+    it('a numeric initialZoom keeps carrying the zoom over, as before', async () => {
+      const { host, scroller } = mountAt(436)
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true, initialZoom: 1 })
+      await viewer.load(bytes)
+      viewer.setZoom(2)
+      await viewer.load(bytes)
+      expect(viewer.getState().zoom).toBe(2)
+    })
   })
 })

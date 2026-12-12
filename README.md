@@ -108,12 +108,12 @@ Most "free" document viewers force a bad trade-off. They either:
 |---|---|---|---|
 | **PDF** | `.pdf` | [pdfjs-dist](https://github.com/mozilla/pdf.js) | `<canvas>` per page **+ selectable text layer**, virtualized |
 | **Word** | `.docx` | [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) | semantic, paginated HTML |
-| **Excel** | `.xlsx`, `.xls` | [SheetJS CE 0.20](https://github.com/SheetJS/sheetjs) via [`@e965/xlsx`](https://www.npmjs.com/package/@e965/xlsx) | sheet tabs + virtualized table (column letters, merged cells, column widths, number formats; hidden sheets hidden) |
+| **Excel** | `.xlsx`, `.xls` | [SheetJS CE 0.20](https://github.com/SheetJS/sheetjs) via [`@e965/xlsx`](https://www.npmjs.com/package/@e965/xlsx) | sheet tabs + virtualized table (column letters, merged cells, column widths, number formats; hidden sheets, rows and columns hidden) |
 | **PowerPoint** | `.pptx` | [pptx-preview](https://www.npmjs.com/package/pptx-preview) + [emf-converter](https://www.npmjs.com/package/emf-converter) | HTML/CSS slides (EMF/WMF rasterized) |
 | **Image** | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.svg` `.bmp` `.avif` `.ico` | native | `<img>` |
 | **Markdown** | `.md` `.markdown` `.mdown` `.mkd` | [marked](https://github.com/markedjs/marked) + [DOMPurify](https://github.com/cure53/DOMPurify) | sanitized HTML |
 | **CSV / TSV** | `.csv` `.tsv` | built-in (RFC 4180) | virtualized table (sticky header, only visible rows in the DOM), delimiter auto-detected (`,` `\t` `;` `\|`) |
-| **Text** | `.txt` `.log`, or any UTF-8 text | built-in | `<pre>` (wrapped) |
+| **Text** | `.txt` `.log`, or any text (UTF-8, UTF-16 or Windows-1252) | built-in | `<pre>` (wrapped) |
 | **Code** | `.js` `.ts` `.py` `.java` `.go` `.rs` `.css` `.xml` `.yaml` `.sql` `.sh` … | built-in | monospace with line numbers (`data-language` for your own highlighting) |
 | **JSON** | `.json` `.jsonl` `.geojson` | built-in | pretty-printed with line numbers |
 | **HTML** | `.html` `.htm` | built-in + [DOMPurify](https://github.com/cure53/DOMPurify) | sanitized, in a fully sandboxed `<iframe>` |
@@ -290,7 +290,7 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `onProgress` | `(loaded, total?) => void` | — | Download progress ([details](#download-progress-onprogress)). |
 | `pagination` | `boolean` | `false` | Enable the page-navigation toolbar inside a scrollable viewport. |
 | `initialViewMode` | `'paged' \| 'continuous'` | `'paged'` | Layout when `pagination` is on: one page at a time, or a scrolling stack. |
-| `initialZoom` | `number \| 'fit-width' \| 'auto'` | `'auto'` | Zoom after load. `'auto'` fits the page width in containers narrower than 600px (phones, sidebars) and uses 100% otherwise. |
+| `initialZoom` | `number \| 'fit-width' \| 'auto'` | `'auto'` | Zoom after load. `'auto'` uses 100%, or shrinks the page to the viewer's width when it wouldn't fit. `'auto'` and `'fit-width'` keep the page fitted when the viewer is resized or the page rotated, until someone zooms. A number is used exactly, with horizontal scrolling if the page is wider than the viewer. |
 | `gestures` | `boolean` | `true` | Pinch / <kbd>Ctrl</kbd>+wheel to zoom, horizontal swipe to flip pages (paged mode). |
 | `height` | `number \| string` | `'80vh'` | Viewport height when `pagination` is on. Number = px. |
 | `toolbar` | `boolean` | = `pagination` | Show the toolbar. Set `false` to keep navigation logic but hide the chrome. |
@@ -311,7 +311,7 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `pptx` | `{ width?, height?, showHiddenSlides? }` | — | PowerPoint slide size; whether to show hidden slides. |
 | `docx` | `DocxTuning` | — | Word rendering options — headers/footers/comments/tracked changes/page breaks ([details](#configuration--per-format-tuning)). |
 | `csv` | `{ delimiter?, maxRows? }` | auto / 200 000 | Force a delimiter; cap the rows kept in memory ([details](#configuration--per-format-tuning)). |
-| `xlsx` | `{ showHiddenSheets?, maxRows? }` | false / 200 000 | Show hidden sheets; cap the rows parsed per sheet. |
+| `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows? }` | false / false / 200 000 | Show hidden sheets; show hidden rows and columns; cap the rows parsed per sheet. |
 | `html` | `{ sanitize?, height? }` | true / 80vh | HTML sanitization & iframe height. |
 | `renderers` | `Record<string, loader \| registration>` | — | Custom / overriding renderers ([details](#custom-renderers-and-fallbacks)). |
 | `fallback` | `AnyDocType \| loader` | — | What to render when detection fails. |
@@ -326,7 +326,7 @@ Set `pagination` to turn the plain viewer into a full reading experience. The to
 - **Zoom** (−, %, +), **fit-width**, **download** (original bytes), and **print**.
 - A **paged ⇄ continuous** toggle (one page at a time, or a vertical scroll of all pages).
 - **Keyboard navigation:** <kbd>←</kbd>/<kbd>→</kbd>, <kbd>PageUp</kbd>/<kbd>PageDown</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd> to find.
-- **Touch & trackpad:** pinch to zoom, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+wheel to zoom, swipe left/right to flip pages in paged mode (`gestures`, on by default). On phones and narrow sidebars the page is fitted to the width automatically (`initialZoom="auto"`).
+- **Touch & trackpad:** pinch to zoom, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+wheel to zoom, swipe left/right to flip pages in paged mode (`gestures`, on by default). A page wider than the viewer (phones, sidebars) is fitted to the width automatically (`initialZoom="auto"`).
 - **Vertical *and* horizontal scrolling** (horizontal kicks in when zoomed or for wide slides).
 
 ```tsx
@@ -402,7 +402,7 @@ function Reader({ file }: { file: File }) {
 | `rotate(delta?)`, `setRotation(0 \| 90 \| 180 \| 270)` | Rotation — PDFs natively, images via CSS; a no-op where unsupported (see `getState().capabilities.rotate`). |
 | `setViewMode('paged' \| 'continuous')`, `toggleViewMode()` | Layout. |
 | `search(query)`, `findNext()`, `findPrev()`, `clearSearch()` | [In-document search](#search-in-document). |
-| `print()`, `download(filename?)` | Same as the toolbar buttons. |
+| `print()`, `download(filename?)` | Same as the toolbar buttons. CSV files and spreadsheets print every loaded row (for spreadsheets, of the current sheet). |
 | `getState()`, `subscribe(listener)` | Read / observe the [viewer state](#createvieweroptions--the-viewer-controller). |
 | `getController()`, `getElement()` | Escape hatches to the core controller and the root element. |
 
@@ -518,7 +518,7 @@ function renderDocument(options: RenderOptions): Promise<RenderResult>
 | `pptx` | `{ width?, height?, showHiddenSlides? }` | Slide size; hidden slides. |
 | `docx` | `DocxTuning` | Word options (headers, footers, comments, changes, page breaks). |
 | `csv` | `{ delimiter?, maxRows? }` | Delimiter override; row cap (default 200 000). |
-| `xlsx` | `{ showHiddenSheets?, maxRows? }` | Hidden sheets; per-sheet row cap. |
+| `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows? }` | Hidden sheets; hidden rows/columns; per-sheet row cap. |
 | `html` | `{ sanitize?, height? }` | HTML sanitization & iframe height. |
 | `renderers` | `Record<string, loader \| registration>` | Custom / overriding renderers. |
 | `fallback` | `AnyDocType \| loader` | Render undetectable input with this type/loader. |
@@ -591,6 +591,7 @@ interface RenderResult {
   setScale?(scale): Promise<void> | void       // crisp re-rasterization at a new scale
   rotate?(deg): Promise<void> | void           // native rotation
   goToPage?(n): void                           // e.g. switch spreadsheet tab
+  getPrintHtml?(): string                      // full printable HTML when the DOM only holds a window of the data
   search?: SearchProvider                      // in-document search
   thumbnails?: ThumbnailProvider               // page thumbnails
 }
@@ -634,7 +635,7 @@ detectFromBytes(new Uint8Array([0x89,0x50]))  // → 'image' (PNG)
 ```
 
 - OOXML files (`.docx`/`.xlsx`/`.pptx`) are all ZIPs — detection peeks at the internal part names (`word/`, `xl/`, `ppt/`) to tell them apart **without unzipping**.
-- Anything that isn't a known binary but looks like UTF-8 text falls back to `'text'`.
+- Anything that isn't a known binary but looks like text falls back to `'text'`.
 - Legacy `.doc`/`.ppt` throw [`UnsupportedFormatError`](#error-handling); truly unknown input throws `FormatDetectionError`.
 
 ### Custom renderers and fallbacks
@@ -730,6 +731,7 @@ interface RenderTuning {
   }
   xlsx?: {
     showHiddenSheets?: boolean // render sheets Excel marks hidden / very hidden. Default false
+    showHiddenCells?: boolean  // show rows and columns hidden in the workbook. Default false
     maxRows?: number           // rows parsed per sheet; the rest are counted. Default 200000
   }
   html?: {
@@ -752,6 +754,7 @@ interface RenderTuning {
 | `pptx.width` / `pptx.height` | container / 16:9 | Force an exact slide size. |
 | `docx.ignoreLastRenderedPageBreak` | `true` | Set `false` for documents saved by MS Word to get pagination that matches Word's. |
 | `docx.renderComments` / `docx.renderChanges` | `false` | Show review comments / tracked changes. |
+| `xlsx.showHiddenCells` | `false` | Show rows and columns hidden in the workbook. When some are hidden, an `xlsx/hidden-cells` warning says how many. They are only hidden from view: the original file, including its download, still contains them. |
 | `csv.maxRows` / `xlsx.maxRows` | `200000` | Lower for memory-constrained devices. When the cap cuts data, `meta.truncated = { rows, total }` is set, a notice is shown and a `csv/truncated` / `xlsx/truncated` warning is emitted. |
 
 ```tsx
@@ -848,6 +851,7 @@ try {
 | `PPTX_ENGINE_ERROR` | pptx | The engine threw while rendering. | `{ inspection, cause }` |
 | `PDF_PASSWORD_REQUIRED` | pdf | The PDF is encrypted and no (correct) password was supplied, or the password callback returned `null`. | `{ reason: 'need' \| 'incorrect' \| 'cancelled' }` |
 | `PDF_INVALID` | pdf | pdf.js could not parse the file (corrupt / not a PDF). | `{ cause }` |
+| `OFFICE_ENCRYPTED` | docx, xlsx, pptx | The Office file is password-protected. These can't be opened in the browser; remove the password first. | `{ cause }` when reported by the spreadsheet engine |
 | `DOMException` (`name: 'AbortError'`) | The render was cancelled via `signal`. | Ignore. |
 | `Error` (generic) | Network/`fetch` failure, corrupt file, or engine error. | Retry / show the message. |
 
@@ -881,7 +885,8 @@ Warning codes currently emitted:
 | `pdf/fake-worker` | No worker could be loaded; pdf.js runs on the main thread (slow). Set `pdf.workerSrc` or enable `pdf.workerFallbackCdn`. |
 | `csv/truncated` | The row cap (`csv.maxRows`) cut the data; `details = { rows, total }`. |
 | `xlsx/truncated` | A sheet exceeded `xlsx.maxRows`; `details = { sheet, rows, total }`. |
-| `html/unsanitized` | DOMPurify couldn't run (no DOM); only the iframe sandbox protects the page. |
+| `xlsx/hidden-cells` | A sheet has hidden rows or columns that aren't shown (see `xlsx.showHiddenCells`); `details = { sheet, rows, cols }`. |
+| `html/unsanitized` | DOMPurify couldn't run or didn't work in this environment; only the iframe sandbox protects the page. |
 
 In React:
 

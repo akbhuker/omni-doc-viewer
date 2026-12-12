@@ -114,6 +114,8 @@ export interface HtmlTuning {
 export interface XlsxTuning {
   /** Show sheets flagged hidden / very hidden in the workbook. Default `false`. */
   showHiddenSheets?: boolean
+  /** Show rows and columns hidden in the workbook. Default `false`. */
+  showHiddenCells?: boolean
   /** Rows parsed per sheet (the rest are counted and reported). Default 200 000. */
   maxRows?: number
 }
@@ -329,6 +331,12 @@ export interface RenderResult {
   rotate?(rotation: 0 | 90 | 180 | 270): Promise<void> | void
   /** Format-specific page switch (e.g. activate a spreadsheet tab). */
   goToPage?(page: number): void
+  /**
+   * Complete printable HTML, for renderers whose live DOM is only a window
+   * onto the data (virtualized tables). Must be escaped/safe markup. When
+   * absent, the rendered DOM is printed.
+   */
+  getPrintHtml?(): string
   /** In-document text search (see {@link SearchProvider}). */
   search?: SearchProvider
   /** Page thumbnails (see {@link ThumbnailProvider}). */

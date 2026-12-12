@@ -90,7 +90,7 @@
   "dependencies": {
     "@e965/xlsx": "0.20.3",
     "docx-preview": "^0.4.0",
-    "dompurify": "^3.4.14",
+    "dompurify": "^3.5.1",
     "emf-converter": "^2.0.2",
     "jszip": "^3.10.1",
     "marked": "^18.0.11",
