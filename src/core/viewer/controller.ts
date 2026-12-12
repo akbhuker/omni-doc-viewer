@@ -368,10 +368,9 @@ export function createViewer(options: ViewerOptions): ViewerController {
       scroller?.scrollTo?.({ top: 0, left: 0 })
     }
     if (changed) emitPageChange()
-    // Renderer-paged formats (spreadsheet tabs) search only the active page,
-    // so refresh the counts for the new one.
+    // A provider that covers only the shown page has to look again on the new one.
     const query = state().search.query
-    if (changed && refreshSearch && result?.goToPage && query) void search(query)
+    if (changed && refreshSearch && result?.search?.scope === 'page' && query) void search(query)
   }
 
   // --- Outline -------------------------------------------------------------

@@ -55,14 +55,16 @@ describe('xlsx renderer — virtualized sheets', () => {
     result.destroy()
   })
 
-  it('switches sheets via tabs and result.goToPage, and searches the active sheet', async () => {
+  it('switches sheets via tabs and result.goToPage, and finds matches on every sheet', async () => {
     const bytes = makeWorkbook([
       { name: 'One', rows: [['apple', 'pear']] },
       { name: 'Two', rows: [['banana', 'kiwi']] },
     ])
     const container = mount()
     const result = await renderDocument({ container, source: bytes, type: 'xlsx' })
-    expect((await result.search!.search('banana')).total).toBe(0)
+    const found = await result.search!.search('banana')
+    expect(found.total).toBe(1)
+    expect(found.matches[0]!.page).toBe(2) // on the second sheet, though the first is shown
     result.goToPage!(2)
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Two')
     expect((await result.search!.search('banana')).total).toBe(1)

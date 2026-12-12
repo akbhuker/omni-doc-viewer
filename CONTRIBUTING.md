@@ -69,10 +69,12 @@ omni-doc-viewer/
 │  │  ├─ types.ts              #   all public types and error classes
 │  │  ├─ mime.ts               #   MIME/extension tables
 │  │  ├─ viewer/               #   download/print helpers (used by the React toolbar)
+│  │  ├─ table/                #   the grid shared by spreadsheets and CSV: windowed rows, selection, copy, search
 │  │  └─ renderers/            #   one module per format, each lazy-loaded
 │  │     ├─ pdf.ts             #     pdf.js — canvas + text layer, virtualized
 │  │     ├─ docx.ts            #     docx-preview
-│  │     ├─ xlsx.ts            #     SheetJS (@e965/xlsx)
+│  │     ├─ xlsx/              #     SheetJS (@e965/xlsx): sheets and tabs (index.ts), cell fills (style.ts),
+│  │     │                     #     frozen panes (frozen.ts), hyperlinks (links.ts), all-sheet search (search.ts)
 │  │     ├─ pptx/              #     pptx-preview + our EMF/WMF + placeholder fixes
 │  │     ├─ image.ts, text.ts, markdown.ts, csv.ts
 │  │     ├─ code.ts            #     source code / JSON: chunked rows + line numbers

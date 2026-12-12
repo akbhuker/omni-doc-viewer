@@ -15,7 +15,16 @@ export type {
 } from './viewer/types'
 export { downloadDocument, resolveDocumentUrl } from './viewer/download'
 export { printDocument } from './viewer/print'
-export { createVirtualTable, type VirtualTable, type TableSource, type VirtualTableOptions } from './table/VirtualTable'
+export {
+  createVirtualTable,
+  type VirtualTable,
+  type TableSource,
+  type VirtualTableOptions,
+  type CellInfo,
+  type CellLink,
+  type CellPos,
+  type CellRange,
+} from './table/VirtualTable'
 export { createTableSearchProvider } from './table/search'
 export { parseDelimited, parseRows, sniffDelimiter } from './renderers/csv/parser'
 export { createThumbnailStrip, type ThumbnailStrip, type ThumbnailStripOptions } from './viewer/thumbnails'

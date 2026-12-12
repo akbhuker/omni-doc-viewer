@@ -36,6 +36,7 @@ const LIGHT = `
   --odv-code-builtin:#953800;
   --odv-code-addition:#116329;
   --odv-code-deletion:#82071e;
+  --odv-link:#0563c1;
   --odv-surface:#fff;
   --odv-surface-alt:#f6f8fa;
   --odv-error:#b00020;
@@ -70,6 +71,7 @@ const DARK = `
   --odv-code-builtin:#ffa657;
   --odv-code-addition:#7ee787;
   --odv-code-deletion:#ffa198;
+  --odv-link:#58a6ff;
   --odv-surface:#1e1e23;
   --odv-surface-alt:#26262c;
   --odv-error:#ff6b81;
