@@ -172,6 +172,7 @@ git checkout -b fix/pptx-zero-slides     # or feat/…, docs/…, refactor/…, 
 | add an option to `renderDocument()` / `<DocViewer>` | `src/core/types.ts` (types) → renderer → `src/react/DocViewer.tsx` (prop) → README |
 | change the toolbar | `src/react/Toolbar.tsx`, styles in `src/react/styles.ts` |
 | change download/print | `src/core/viewer/download.ts`, `src/core/viewer/print.ts` |
+| change the outline (table of contents) sidebar | the tree in `src/core/viewer/outline.ts`; what each format lists in `src/core/renderers/pdf/outline.ts`, `docx-outline.ts`, `pptx/titles.ts` and (Markdown) `markdown.ts`; shared helper `src/core/outline.ts` |
 
 ### Write a test first
 

@@ -341,6 +341,8 @@ export interface RenderResult {
   search?: SearchProvider
   /** Page thumbnails (see {@link ThumbnailProvider}). */
   thumbnails?: ThumbnailProvider
+  /** Document outline / table of contents (see {@link OutlineProvider}). Present only when the document has entries. */
+  outline?: OutlineProvider
   /**
    * Subscribe to "page N was (re)rendered" — virtualized renderers re-create
    * page content as it scrolls into view. Returns an unsubscribe function.
@@ -388,6 +390,30 @@ export interface ThumbnailProvider {
   /** A fresh element sized to `width` px (aspect preserved). */
   render(index: number, options: { width: number; signal?: AbortSignal }): Promise<HTMLElement>
   destroy?(): void
+}
+
+/** One entry of a document outline (table of contents). */
+export interface OutlineItem {
+  title: string
+  /** Nesting depth, 1-based (top-level entries are 1). */
+  level: number
+  /** 1-based page the entry points at; absent for labels and external links. */
+  page?: number
+  /** External link target (PDF outline entries that open a URL). */
+  url?: string
+  children: OutlineItem[]
+}
+
+/** Implemented by renderers that can list a document's outline. */
+export interface OutlineProvider {
+  /** The outline tree. Always resolves the same item objects, so they can be passed back to `goTo`. */
+  items(): Promise<OutlineItem[]>
+  /**
+   * Make an entry's target reachable (virtualized pages get rendered) and
+   * return where it is: the 1-based page plus, when known, the element to
+   * scroll into view.
+   */
+  goTo(item: OutlineItem): Promise<{ page: number; element?: Element }>
 }
 
 /** Normalized input handed to an individual renderer. */

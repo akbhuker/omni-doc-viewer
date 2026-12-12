@@ -12,6 +12,7 @@ export {
 export { DEFAULT_LABELS } from './labels'
 export { Toolbar, type ToolbarProps } from './Toolbar'
 export { Thumbnails, type ThumbnailsProps } from './Thumbnails'
+export { Outline, type OutlineProps } from './Outline'
 export { PasswordPrompt, type PasswordPromptProps } from './PasswordPrompt'
 export { useViewer } from './useViewer'
 export { SearchBar, type SearchBarProps, type SearchBarLabels } from './SearchBar'
@@ -32,6 +33,8 @@ export {
   type RenderWarning,
   type RenderMeta,
   type RenderTuning,
+  type OutlineItem,
+  type OutlineProvider,
 } from '../core/types'
 export { setPdfWorkerSrc } from '../core/renderers/pdf/worker'
 export { registerRenderer, unregisterRenderer } from '../core/registry'

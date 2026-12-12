@@ -13,23 +13,53 @@ export interface LinkServiceOptions {
 
 const noop = () => {}
 
+/** Where a PDF destination points: the 1-based page and, when simple, the y offset (PDF user space, from the page bottom). */
+export interface ResolvedDestination {
+  page: number
+  y?: number
+}
+
+/** The "top" coordinate of an explicit destination, when its fit type has one. */
+function destinationTop(explicit: unknown[]): number | undefined {
+  const kind = (explicit[1] as { name?: string } | null | undefined)?.name
+  const at = kind === 'XYZ' ? 3 : kind === 'FitH' || kind === 'FitBH' ? 2 : kind === 'FitR' ? 5 : -1
+  const top = at > 0 ? explicit[at] : undefined
+  return typeof top === 'number' && Number.isFinite(top) ? top : undefined
+}
+
+/**
+ * Resolve a PDF destination (an explicit array or a named destination) to a
+ * page and y offset. Shared by link annotations and the document outline.
+ * Resolves `undefined` when the destination does not point at a page.
+ */
+export async function resolveDestination(pdf: any, dest: unknown): Promise<ResolvedDestination | undefined> {
+  let explicit: any = dest
+  if (typeof dest === 'string') {
+    try {
+      explicit = await pdf.getDestination(dest)
+    } catch {
+      return undefined
+    }
+  }
+  if (!Array.isArray(explicit) || explicit.length === 0) return undefined
+  const ref = explicit[0]
+  let page: number
+  if (typeof ref === 'number') page = ref + 1
+  else if (ref && typeof ref === 'object') {
+    try {
+      page = (await pdf.getPageIndex(ref)) + 1
+    } catch {
+      return undefined
+    }
+  } else return undefined
+  return { page, y: destinationTop(explicit) }
+}
+
 export function createLinkService(opts: LinkServiceOptions) {
   const { pdf } = opts
 
   async function pageNumberFor(dest: unknown): Promise<number | undefined> {
-    let explicit: any = dest
-    if (typeof dest === 'string') explicit = await pdf.getDestination(dest)
-    if (!Array.isArray(explicit) || explicit.length === 0) return undefined
-    const ref = explicit[0]
-    if (typeof ref === 'number') return ref + 1
-    if (ref && typeof ref === 'object') {
-      try {
-        return (await pdf.getPageIndex(ref)) + 1
-      } catch {
-        return undefined
-      }
-    }
-    return undefined
+    return (await resolveDestination(pdf, dest))?.page
   }
 
   return {

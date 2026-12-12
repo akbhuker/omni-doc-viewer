@@ -188,7 +188,7 @@ function App() {
                 type="button"
                 className={`ch-toggle${thumbs ? ' is-on' : ''}`}
                 onClick={() => setThumbs((t) => !t)}
-                title="Thumbnail sidebar (with Pages on)"
+                title="Thumbnail and outline sidebars (with Pages on)"
               >
                 Thumbs <span className="state">[ {thumbs ? 'on' : 'off'} ]</span>
               </button>
@@ -263,6 +263,7 @@ function App() {
                 source={source}
                 pagination={paginated}
                 thumbnails={thumbs}
+                outline={thumbs}
                 theme={dark ? 'dark' : 'light'}
                 onLoad={setMeta}
                 onWarning={(w) => setWarnings((ws) => [...ws, w])}

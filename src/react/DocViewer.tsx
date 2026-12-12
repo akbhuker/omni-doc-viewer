@@ -26,6 +26,7 @@ import {
 } from '../core/types'
 import { setStyleNonce } from '../core/styles'
 import { DEFAULT_LABELS, type DocViewerLabels } from './labels'
+import { Outline } from './Outline'
 import { PasswordPrompt } from './PasswordPrompt'
 import { SearchBar } from './SearchBar'
 import { Thumbnails } from './Thumbnails'
@@ -123,6 +124,13 @@ export interface DocViewerProps extends RenderTuning {
    * `{ width?: number; defaultOpen?: boolean }`.
    */
   thumbnails?: boolean | { width?: number; defaultOpen?: boolean }
+  /**
+   * Document outline (table of contents) sidebar, toggled from the toolbar
+   * when the document has one (PDF bookmarks, DOCX/Markdown headings, PPTX
+   * slide titles). `true`, or options: `{ width?: number; defaultOpen?: boolean }`.
+   * Only one sidebar is open at a time: it replaces the thumbnails.
+   */
+  outline?: boolean | { width?: number; defaultOpen?: boolean }
   className?: string
   style?: CSSProperties
 }
@@ -156,6 +164,8 @@ export interface ViewerHandle
     | 'clearSearch'
     | 'print'
     | 'download'
+    | 'getOutline'
+    | 'goToOutlineItem'
     | 'getState'
     | 'subscribe'
   > {
@@ -208,6 +218,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     toolbarExtra,
     renderToolbar,
     thumbnails,
+    outline,
     className,
     style,
     pdf,
@@ -294,6 +305,8 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
         clearSearch: () => c()?.clearSearch(),
         print: () => c()?.print(),
         download: (name) => c()?.download(name),
+        getOutline: () => c()?.getOutline() ?? Promise.resolve([]),
+        goToOutlineItem: (item) => c()?.goToOutlineItem(item) ?? Promise.resolve(),
         getState: () => c()?.getState() ?? idle(),
         subscribe: (l) => c()?.subscribe(l) ?? (() => {}),
         toggleFullscreen: async () => {
@@ -344,6 +357,18 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
   const thumbOpts = thumbnails && typeof thumbnails === 'object' ? thumbnails : {}
   const [thumbsOpen, setThumbsOpen] = useState(!!thumbnails && !!thumbOpts.defaultOpen)
   const showThumbs = !!thumbnails && thumbsOpen && status === 'loaded' && state.capabilities.thumbnails
+  const outlineOpts = outline && typeof outline === 'object' ? outline : {}
+  // One sidebar at a time; if both ask to start open, the thumbnails win.
+  const [outlineOpen, setOutlineOpen] = useState(!!outline && !!outlineOpts.defaultOpen && !thumbsOpen)
+  const showOutline = !!outline && outlineOpen && status === 'loaded' && caps.outline
+  const toggleThumbs = () => {
+    setOutlineOpen(false)
+    setThumbsOpen((o) => !o)
+  }
+  const toggleOutline = () => {
+    setThumbsOpen(false)
+    setOutlineOpen((o) => !o)
+  }
   const closeSearch = () => {
     setSearchOpen(false)
     controllerRef.current?.clearSearch()
@@ -437,8 +462,10 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
       onRotate={state.capabilities.rotate ? () => controllerRef.current?.rotate() : undefined}
       onSearch={canSearch ? () => (searchOpen ? closeSearch() : setSearchOpen(true)) : undefined}
       searchOpen={searchOpen}
-      onThumbnails={thumbnails && caps.thumbnails ? () => setThumbsOpen((o) => !o) : undefined}
+      onThumbnails={thumbnails && caps.thumbnails ? toggleThumbs : undefined}
       thumbnailsOpen={thumbsOpen}
+      onOutline={outline && caps.outline ? toggleOutline : undefined}
+      outlineOpen={outlineOpen}
       labels={labels}
       items={items}
       extra={toolbarExtra}
@@ -497,6 +524,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
             pageLabel={t.pageLabel}
           />
         )}
+        {showOutline && <Outline controllerRef={controllerRef} width={outlineOpts.width} label={t.outline} />}
         <div
           ref={stageRef}
           tabIndex={0}

@@ -1,6 +1,7 @@
 import { type Renderer } from '../types'
 import { createDomSearchProvider } from '../search/dom'
 import { ensureStyles } from '../styles'
+import { createDocxOutline } from './docx-outline'
 
 /**
  * docx-preview ships a grey, padded wrapper meant for standalone use; inside
@@ -43,11 +44,14 @@ export const render: Renderer = async ({ container, bytes, options }) => {
   )
   const pages = sections.length > 0 ? sections : [wrapper]
 
+  const outline = await createDocxOutline(bytes, wrapper, pages, 'odv-docx-content')
+
   return {
     type: 'docx',
     meta: { type: 'docx', pageCount: pages.length },
     pages,
     search: createDomSearchProvider({ root: wrapper, pages }),
+    outline,
     destroy() {
       container.replaceChildren()
     },

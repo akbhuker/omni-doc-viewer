@@ -15,6 +15,7 @@ export type ToolbarItem =
   | 'rotate'
   | 'search'
   | 'thumbnails'
+  | 'outline'
   | 'download'
   | 'print'
   | 'viewMode'
@@ -49,6 +50,9 @@ export interface ToolbarProps {
   /** Present when thumbnails are enabled; toggles the sidebar. */
   onThumbnails?: () => void
   thumbnailsOpen?: boolean
+  /** Present when the outline sidebar is enabled and the document has an outline; toggles it. */
+  onOutline?: () => void
+  outlineOpen?: boolean
   labels?: Partial<DocViewerLabels>
   items?: Partial<Record<ToolbarItem, boolean>>
   /** Extra controls rendered in the actions group. */
@@ -79,6 +83,8 @@ export function Toolbar({
   searchOpen = false,
   onThumbnails,
   thumbnailsOpen = false,
+  onOutline,
+  outlineOpen = false,
   labels,
   items,
   extra,
@@ -154,6 +160,19 @@ export function Toolbar({
           title={t.thumbnails}
         >
           <Icon d="M4 5h6v6H4zM14 5h6v6h-6zM4 13h6v6H4zM14 13h6v6h-6z" />
+        </button>
+      )}
+      {show('outline') && onOutline && (
+        <button
+          type="button"
+          className={`odv-pg-btn${outlineOpen ? ' is-active' : ''}`}
+          onClick={onOutline}
+          disabled={disabled}
+          aria-label={t.outline}
+          aria-pressed={outlineOpen}
+          title={t.outline}
+        >
+          <Icon d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
         </button>
       )}
       {show('zoom') && <span className="odv-pg-sep odv-pg-zoomsep" />}

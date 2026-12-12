@@ -63,10 +63,12 @@ export const TOOLBAR_CSS = `
 .odv-pw-primary{background:var(--odv-accent,#3b82f6);border-color:var(--odv-accent,#3b82f6);color:#fff}
 .odv-pg-body{position:relative;display:flex;flex:1 1 auto;min-height:0}
 .odv-pg-body>.odv-thumbs{flex:0 0 auto}
+.odv-pg-body>.odv-outline{flex:0 0 auto}
 .odv-pg-body>.odv-pg-stage{flex:1 1 auto;min-width:0}
 @container odvpg (max-width: 560px){
-  .odv-pg-body>.odv-thumbs{position:absolute;left:0;top:0;bottom:0;z-index:4;
+  .odv-pg-body>.odv-thumbs,.odv-pg-body>.odv-outline{position:absolute;left:0;top:0;bottom:0;z-index:4;
     box-shadow:0 0 0 1px var(--odv-border,#ececef),8px 0 24px rgba(0,0,0,.15)}
+  .odv-pg-body>.odv-outline{max-width:85%}
 }
 .odv-pg-stage{position:relative;overflow:auto;outline:none;display:flex;flex-direction:column;
   align-items:safe center;gap:14px;padding:18px;box-sizing:border-box;background:var(--odv-bg,#f4f4f6);

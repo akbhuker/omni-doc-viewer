@@ -311,6 +311,158 @@ export function makeLinksPdf() {
   })
 }
 
+/**
+ * A five-page PDF with a nested outline (built with pdf-lib, a dev dependency):
+ * explicit destinations with a y position, a named destination, a URL entry,
+ * an entry whose named destination does not exist, and a plain "Fit" page.
+ */
+export async function makeOutlinePdf() {
+  const { PDFDocument, PDFName, PDFString, StandardFonts } = await import('pdf-lib')
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const pages = []
+  for (let i = 1; i <= 5; i++) {
+    const page = doc.addPage([612, 792])
+    page.drawText(`Outline fixture page ${i}`, { x: 72, y: 720, size: 24, font })
+    pages.push(page)
+  }
+  const ctx = doc.context
+  const dest = (page, kind, ...args) => ctx.obj([page.ref, kind, ...args])
+
+  const nodes = [
+    {
+      title: 'Chapter 1',
+      dest: dest(pages[0], 'XYZ', 0, 700, null),
+      children: [
+        { title: 'Section 1.1', dest: dest(pages[1], 'XYZ', 72, 400, null) },
+        { title: 'Section 1.2 (named)', dest: PDFString.of('sec12') },
+      ],
+    },
+    {
+      title: 'Chapter 2',
+      dest: dest(pages[3], 'Fit'),
+      children: [
+        { title: 'Example site', uri: 'https://example.com/' },
+        { title: 'Missing target', dest: PDFString.of('nowhere') },
+      ],
+    },
+    { title: 'Appendix', dest: dest(pages[4], 'XYZ', null, null, null) },
+  ]
+
+  const build = (list, parent) => {
+    const refs = list.map(() => ctx.nextRef())
+    list.forEach((n, i) => {
+      const entry = { Title: PDFString.of(n.title), Parent: parent }
+      if (n.dest) entry.Dest = n.dest
+      if (n.uri) entry.A = ctx.obj({ S: 'URI', URI: PDFString.of(n.uri) })
+      if (i > 0) entry.Prev = refs[i - 1]
+      if (i < list.length - 1) entry.Next = refs[i + 1]
+      if (n.children) {
+        const kids = build(n.children, refs[i])
+        Object.assign(entry, { First: kids.first, Last: kids.last, Count: n.children.length })
+      }
+      ctx.assign(refs[i], ctx.obj(entry))
+    })
+    return { first: refs[0], last: refs[refs.length - 1] }
+  }
+  const root = ctx.nextRef()
+  const top = build(nodes, root)
+  ctx.assign(root, ctx.obj({ Type: 'Outlines', First: top.first, Last: top.last, Count: nodes.length }))
+  doc.catalog.set(PDFName.of('Outlines'), root)
+  doc.catalog.set(
+    PDFName.of('Names'),
+    ctx.obj({ Dests: { Names: [PDFString.of('sec12'), dest(pages[2], 'XYZ', 0, 500, null)] } }),
+  )
+  return Buffer.from(await doc.save())
+}
+
+/**
+ * A Word document with real heading styles (Heading 1-3 by name, a custom
+ * style with an outline level) and a page break, so the second section holds
+ * headings too. Includes `styles.xml`, as Word writes it.
+ */
+export async function makeHeadingsDocx() {
+  const zip = new JSZip()
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  zip.file(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+</Types>`,
+  )
+  zip.folder('_rels').file(
+    '.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`,
+  )
+  const style = (id, name, extra = '') =>
+    `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/>${extra}</w:style>`
+  const heading = (n, size) =>
+    style(`Heading${n}`, `heading ${n}`, `<w:pPr><w:keepNext/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${size}"/></w:rPr>`)
+  const p = (text, styleId) =>
+    `<w:p>${styleId ? `<w:pPr><w:pStyle w:val="${styleId}"/></w:pPr>` : ''}<w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`
+  const pageBreak = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+  const word = zip.folder('word')
+  word.file(
+    'styles.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="${W}">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  ${heading(1, 36)}${heading(2, 30)}${heading(3, 26)}
+  ${style('ChapterTitle', 'Chapter Title', '<w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:i/><w:sz w:val="30"/></w:rPr>')}
+</w:styles>`,
+  )
+  word.file(
+    'document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="${W}">
+  <w:body>
+    ${p('Overview', 'Heading1')}
+    ${p('Some opening text.')}
+    ${p('Background', 'Heading2')}
+    ${p('More text.')}
+    ${pageBreak}
+    ${p('Method', 'Heading1')}
+    ${p('Details', 'Heading2')}
+    ${p('Deep dive', 'Heading3')}
+    ${p('Custom chapter title', 'ChapterTitle')}
+    ${p('Results', 'Heading1')}
+    ${p('The end.')}
+    <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>
+  </w:body>
+</w:document>`,
+  )
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+}
+
+/** A deck with title placeholders on slides 1, 2 and 4; slide 3 is a plain text box (no title). */
+export async function makeTitledPptx() {
+  const pptx = new PptxGenJS()
+  pptx.layout = 'LAYOUT_WIDE'
+  pptx.defineSlideMaster({
+    title: 'TITLED',
+    objects: [{ placeholder: { options: { name: 'title', type: 'title', x: 0.5, y: 0.3, w: 12, h: 0.9, fontSize: 28 }, text: '' } }],
+  })
+  const titled = (title) => {
+    const s = pptx.addSlide({ masterName: 'TITLED' })
+    s.addText(title, { placeholder: 'title' })
+    s.addText('Body text for ' + title, { x: 0.5, y: 2, w: 12, h: 1, fontSize: 18 })
+  }
+  titled('Agenda')
+  titled('Market & growth')
+  const plain = pptx.addSlide()
+  plain.addText('A slide without a title placeholder', { x: 0.5, y: 2, w: 12, h: 1, fontSize: 18 })
+  titled('Wrap up')
+  const raw = await pptx.write({ outputType: 'nodebuffer' })
+  return sanitizePptx(raw)
+}
+
 /** A one-slide deck with an embedded PNG (exercises the media path). */
 export async function makeImagePptx() {
   const pptx = new PptxGenJS()

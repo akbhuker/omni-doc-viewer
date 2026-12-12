@@ -17,6 +17,7 @@ export { createVirtualTable, type VirtualTable, type TableSource, type VirtualTa
 export { createTableSearchProvider } from './table/search'
 export { parseDelimited, parseRows, sniffDelimiter } from './renderers/csv/parser'
 export { createThumbnailStrip, type ThumbnailStrip, type ThumbnailStripOptions } from './viewer/thumbnails'
+export { createOutlineTree, type OutlineTree, type OutlineTreeOptions, type OutlineTreeLabels } from './viewer/outline'
 export { createDomSearchProvider, type DomSearchOptions } from './search/dom'
 export { createHighlighter, type Highlighter } from './search/highlight'
 export { buildIndex, findMatches, type TextIndex, type IndexMatch } from './search/text-index'
@@ -39,6 +40,8 @@ export {
   type SearchMatch,
   type SearchResult,
   type ThumbnailProvider,
+  type OutlineItem,
+  type OutlineProvider,
   type DocType,
   type AnyDocType,
   type DocSource,

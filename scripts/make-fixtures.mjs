@@ -8,7 +8,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { makeChartPptx, makeImagePptx, makeDeck4x3, makePasswordPdf, makeManyPagesPdf, makeLinksPdf } from './lib/samples.mjs'
+import { makeChartPptx, makeImagePptx, makeDeck4x3, makePasswordPdf, makeManyPagesPdf, makeLinksPdf, makeOutlinePdf, makeHeadingsDocx, makeTitledPptx } from './lib/samples.mjs'
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures', 'generated')
 
@@ -20,6 +20,9 @@ async function main() {
   await writeFile(join(OUT, 'password.pdf'), await makePasswordPdf())
   await writeFile(join(OUT, 'many-pages.pdf'), await makeManyPagesPdf(200))
   await writeFile(join(OUT, 'links.pdf'), await makeLinksPdf())
+  await writeFile(join(OUT, 'outline.pdf'), await makeOutlinePdf())
+  await writeFile(join(OUT, 'headings.docx'), await makeHeadingsDocx())
+  await writeFile(join(OUT, 'titled.pptx'), await makeTitledPptx())
   console.log('Wrote fixtures to', OUT)
 }
 
