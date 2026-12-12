@@ -19,6 +19,9 @@ import {
   SAMPLE_TXT,
   makeWav,
   makePasswordPdf,
+  makeTiff,
+  makeEpub,
+  SAMPLE_RTF,
 } from './lib/samples.mjs'
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'demo', 'public', 'samples')
@@ -39,6 +42,9 @@ async function main() {
   await writeFile(join(OUT, 'sample.txt'), SAMPLE_TXT)
   await writeFile(join(OUT, 'sample.wav'), makeWav())
   await writeFile(join(OUT, 'sample-protected.pdf'), await makePasswordPdf())
+  await writeFile(join(OUT, 'sample.tiff'), await makeTiff())
+  await writeFile(join(OUT, 'sample.epub'), await makeEpub())
+  await writeFile(join(OUT, 'sample.rtf'), SAMPLE_RTF)
   console.log('Wrote samples to', OUT)
 }
 

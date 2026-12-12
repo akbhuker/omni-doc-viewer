@@ -20,5 +20,6 @@ export default defineConfig({
     'docx-preview',
     '@e965/xlsx',
     'pptx-preview',
+    'utif2',
   ],
 })

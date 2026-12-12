@@ -11,6 +11,7 @@ import { TOOLBAR_CSS } from '../../src/react/styles'
 import pdfUrl from '../../demo/public/samples/sample.pdf?url'
 import docxUrl from '../../demo/public/samples/sample.docx?url'
 import pptxUrl from '../../demo/public/samples/sample.pptx?url'
+import tiffUrl from '../../demo/public/samples/sample.tiff?url'
 
 let viewer: ViewerController | undefined
 let stage: HTMLDivElement | undefined
@@ -57,6 +58,7 @@ const FORMATS: Fmt[] = [
   { name: 'pdf', url: pdfUrl, selector: '.odv-pdf-page' },
   { name: 'docx', url: docxUrl, selector: '.odv-docx section' },
   { name: 'pptx', url: pptxUrl, selector: '.pptx-preview-slide-wrapper' },
+  { name: 'tiff', url: tiffUrl, selector: '.odv-tiff-page' },
 ]
 
 const pageEl = (host: HTMLElement, sel: string): HTMLElement => host.querySelector<HTMLElement>(sel)!

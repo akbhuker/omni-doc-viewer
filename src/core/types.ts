@@ -15,6 +15,9 @@ export type DocType =
   | 'html'
   | 'json'
   | 'code'
+  | 'tiff'
+  | 'epub'
+  | 'rtf'
 
 /**
  * A built-in {@link DocType} or any type registered with `registerRenderer()`.

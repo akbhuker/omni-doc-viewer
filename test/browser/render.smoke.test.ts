@@ -14,6 +14,9 @@ import pptxUrl from '../../demo/public/samples/sample.pptx?url'
 import svgUrl from '../../demo/public/samples/sample.svg?url'
 import mdUrl from '../../demo/public/samples/sample.md?url'
 import csvUrl from '../../demo/public/samples/sample.csv?url'
+import tiffUrl from '../../demo/public/samples/sample.tiff?url'
+import epubUrl from '../../demo/public/samples/sample.epub?url'
+import rtfUrl from '../../demo/public/samples/sample.rtf?url'
 
 interface Sample {
   url: string
@@ -32,6 +35,9 @@ const SAMPLES: Sample[] = [
   { url: svgUrl, type: 'image', pageCount: 1, selector: 'img.odv-image-img' },
   { url: mdUrl, type: 'markdown', selector: '.odv-markdown h1' },
   { url: csvUrl, type: 'csv', pageCount: 1, selector: '.odv-csv table tbody tr' },
+  { url: tiffUrl, type: 'tiff', pageCount: 3, selector: '.odv-tiff-page canvas' },
+  { url: epubUrl, type: 'epub', pageCount: 3, selector: '.odv-epub-page h1' },
+  { url: rtfUrl, type: 'rtf', pageCount: 1, selector: '.odv-rtf-page table td' },
 ]
 
 let container: HTMLDivElement

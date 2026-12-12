@@ -87,7 +87,7 @@ Most "free" document viewers force a bad trade-off. They either:
 
 ## Features
 
-- **13 formats, one component** — PDF, Word (`.docx`), Excel and OpenDocument spreadsheets (`.xlsx`, `.xls`, `.ods` and more), PowerPoint (`.pptx`), images, Markdown, CSV/TSV, plain text, source code, JSON, HTML, video and audio — plus a registry for your own renderers.
+- **16 formats, one component** — PDF, Word (`.docx`), Excel and OpenDocument spreadsheets (`.xlsx`, `.xls`, `.ods` and more), PowerPoint (`.pptx`), images, multi-page TIFF and fax, EPUB books, RTF, Markdown, CSV/TSV, plain text, source code, JSON, HTML, video and audio — plus a registry for your own renderers.
 - **100% client-side** — no server, no Office iframe, no public URL, no API keys. Works offline.
 - **Automatic format detection** — by file extension *and* by magic bytes, so it works even with no filename.
 - **Selectable, searchable PDFs** — a real text layer means copy/paste and screen readers work, and the built-in **find bar** searches every page (even ones not rendered yet) with highlights. Password-protected PDFs, CJK fonts and a self-healing worker setup are handled.
@@ -101,9 +101,10 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Find with options** — the find bar has match-case and whole-word toggles (also available from code).
 - **Document outline** — a table-of-contents sidebar from PDF bookmarks (nested, with named destinations and links), Word and Markdown headings, and PowerPoint slide titles ([details](#outline-sidebar)).
 - **Real images in PowerPoint** — EMF/WMF metafiles are rasterized to PNG, layout-inherited picture placeholders are positioned correctly (cases most viewers drop), and slide media is served as object URLs (no base64 inflation on the heap). Decks with broken `[Content_Types]`/relationship structures are repaired before rendering instead of silently showing 0 slides.
-- **Safe Markdown** — rendered HTML is sanitized with DOMPurify (no XSS from untrusted files).
+- **Safe Markdown and EPUB** — rendered HTML is sanitized with DOMPurify (no XSS from untrusted files). EPUB chapters are also stripped of the book's own CSS, never fetch anything from the network (images come from inside the book only) and get a namespaced DOM.
 - **Syntax highlighting** — source code, JSON and Markdown code fences are coloured with [highlight.js](https://highlightjs.org/) (one small grammar per language, loaded on demand, themeable and dark-mode aware). Huge files switch it off automatically and stay instant.
 - **Big code and log files stay smooth** — code, JSON and plain text are laid out in chunks that the browser skips until they scroll into view, so a 100 000-line file or a 10 MB log opens in a fraction of a second, with line numbers, copy, search and print intact.
+- **Faxes and scans** — multi-page TIFFs get one page box per image up front and only the pages near the viewport are decoded (and freed again when far away); fax pixels (204 × 98 dpi) are shown with the right aspect.
 - **Per-format lazy loading** — a consumer who only shows PDFs never ships the Excel/PowerPoint/Markdown code.
 - **Framework-agnostic core + optional React wrapper** — use it anywhere, or drop in `<DocViewer />`.
 - **First-class TypeScript** — full types, no `@types` package needed.
@@ -120,6 +121,9 @@ Most "free" document viewers force a bad trade-off. They either:
 | **Excel / OpenDocument** | `.xlsx` `.xls` `.xlsm` `.xlsb` `.xltx` `.xltm` `.ods` `.fods` | [SheetJS CE 0.20](https://github.com/SheetJS/sheetjs) via [`@e965/xlsx`](https://www.npmjs.com/package/@e965/xlsx) | sheet tabs + virtualized table (column letters, merged cells, column widths, number formats, cell fill colours, hyperlinks, frozen panes; hidden sheets, rows and columns hidden), cell selection and copy, search across every sheet — see [Spreadsheets](#spreadsheets). Only the cell data is read: **macros in `.xlsm`/`.xlsb`/`.xltm` are never executed**. |
 | **PowerPoint** | `.pptx` | [pptx-preview](https://www.npmjs.com/package/pptx-preview) + [emf-converter](https://www.npmjs.com/package/emf-converter) | HTML/CSS slides (EMF/WMF rasterized) |
 | **Image** | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.svg` `.bmp` `.avif` `.ico` | native | `<img>` |
+| **TIFF / fax** | `.tif` `.tiff` | [utif2](https://github.com/photopea/UTIF.js) | one `<canvas>` page per image (IFD), decoded lazily near the viewport and freed when far; thumbnails; non-square fax pixels corrected; reduced-resolution thumbnails inside the file are skipped |
+| **EPUB** | `.epub` | built-in + [JSZip](https://stuk.github.io/jszip/) + [DOMPurify](https://github.com/cure53/DOMPurify) | one page per linear spine item; sanitized HTML in one readable style (the book's CSS is ignored); images served from the zip as object URLs; searchable |
+| **RTF** | `.rtf` | built-in parser | a readable page: text formatting, paragraphs, lists, simple tables, PNG/JPEG pictures, http/https/mailto links; searchable |
 | **Markdown** | `.md` `.markdown` `.mdown` `.mkd` | [marked](https://github.com/markedjs/marked) + [DOMPurify](https://github.com/cure53/DOMPurify) (+ [highlight.js](https://highlightjs.org/) for code fences) | sanitized HTML, fenced code highlighted |
 | **CSV / TSV** | `.csv` `.tsv` | built-in (RFC 4180) | virtualized table (sticky header, only visible rows in the DOM), delimiter auto-detected (`,` `\t` `;` `\|`) |
 | **Text** | `.txt` `.log`, or any text (UTF-8, UTF-16 or Windows-1252) | built-in | wrapped `<pre>` blocks, only the visible ones laid out (10 MB logs open instantly) |
@@ -129,12 +133,15 @@ Most "free" document viewers force a bad trade-off. They either:
 | **Video** | `.mp4` `.webm` `.mov` `.m4v` `.ogv` | native | `<video controls>` |
 | **Audio** | `.mp3` `.wav` `.ogg` `.m4a` `.aac` `.flac` | native | `<audio controls>` |
 
-Need another format (DICOM, EPUB, multi-page TIFF, …)? [Register your own renderer](#custom-renderers-and-fallbacks).
+Need another format (DICOM, MOBI, …)? [Register your own renderer](#custom-renderers-and-fallbacks).
 
 ### Out of scope
 
 - **Legacy binary `.doc` / `.ppt`** (pre-2007 OLE). These need a server-side converter. Passing one throws an [`UnsupportedFormatError`](#error-handling) with a clear message. (`.xls` *does* work — SheetJS parses it.)
 - **PowerPoint fidelity:** slides are a *readable preview* — animations, transitions, 3D, charts, SmartArt, OLE objects and speaker notes are not reproduced.
+- **RTF is a readable preview, not a layout engine.** Character formatting, paragraphs, indents, lists, simple tables, PNG/JPEG pictures and http/https/mailto links are shown; headers/footers, footnotes, styles, text boxes/shapes, EMF/WMF pictures and OLE objects are skipped (a `rtf/unsupported-pictures` warning counts skipped pictures).
+- **EPUB ignores the book's own styling** (CSS, fonts, inline styles), so every book looks the same and nothing can load remote content. Audio, video, scripted/interactive and fixed-layout content, and **DRM-protected books** (`EPUB_ENCRYPTED`) are not supported; remote images are never fetched.
+- **TIFF:** only classic TIFF is read (no BigTIFF) and only the compressions [utif2](https://github.com/photopea/UTIF.js) can decode — none, CCITT G3/G4, LZW, PackBits, Deflate and baseline JPEG. A page with anything else (JPEG 2000, ZSTD, LZMA, old-style JPEG, planar layouts …) shows an explanatory message instead of its pixels while the other pages still render. Pages above 100 megapixels or 32 767 px on a side are refused (`TIFF_INVALID`). Decoding runs on the main thread, one page at a time.
 
 ---
 
@@ -365,7 +372,7 @@ Set `pagination` to turn the plain viewer into a full reading experience. The to
 
 The toolbar is **responsive to the viewer's own width** (via CSS container queries), so it stays usable in a narrow sidebar or on a phone — not just based on the window size.
 
-> Pagination is meaningful for paged formats (PDF, PPTX, DOCX). Spreadsheets navigate by their own **sheet tabs** (`goToPage(n)` / the page input switch sheets); single images/text render as one page.
+> Pagination is meaningful for paged formats (PDF, PPTX, DOCX, TIFF, and EPUB, where each chapter is a page). Spreadsheets navigate by their own **sheet tabs** (`goToPage(n)` / the page input switch sheets); single images/text render as one page.
 
 ### Custom loading & error UI
 
@@ -383,7 +390,7 @@ The toolbar is **responsive to the viewer's own width** (via CSS container queri
 <DocViewer
   source={file}
   onLoad={(meta) => {
-    // meta.type:      'pdf' | 'docx' | 'xlsx' | 'pptx' | 'image' | 'markdown' | 'csv' | 'text'
+    // meta.type:      'pdf' | 'docx' | 'xlsx' | 'pptx' | 'image' | 'tiff' | 'epub' | 'rtf' | 'markdown' | 'csv' | 'text'
     // meta.pageCount: number | undefined  (pages/slides/sheets when meaningful)
   }}
   onPageChange={(page, total) => {}}
@@ -453,7 +460,7 @@ viewer.clearSearch()                                     // clears the query; ke
 
 The two toggles live in `getState().search` and survive `clearSearch()` and loading another document.
 
-Highlights use the CSS Custom Highlight API where available (no DOM changes), falling back to `<mark class="odv-hl">` wrappers — style them with `::highlight(odv-search)` / `::highlight(odv-search-active)` or `.odv-hl` / `.odv-hl-active`. Search is available for every format except images (`getState().capabilities.search`); for spreadsheets it covers **every visible sheet** (see [Spreadsheets](#spreadsheets)). The `<SearchBar>` component is exported from `omni-doc-viewer/react` if you want to place it yourself: pass `onOptionsChange={(options, query) => viewer.search(query, options)}` to show the toggles (without it they are not rendered).
+Highlights use the CSS Custom Highlight API where available (no DOM changes), falling back to `<mark class="odv-hl">` wrappers — style them with `::highlight(odv-search)` / `::highlight(odv-search-active)` or `.odv-hl` / `.odv-hl-active`. Search is available for every format except images and TIFF scans (`getState().capabilities.search`); for spreadsheets it covers **every visible sheet** (see [Spreadsheets](#spreadsheets)). The `<SearchBar>` component is exported from `omni-doc-viewer/react` if you want to place it yourself: pass `onOptionsChange={(options, query) => viewer.search(query, options)}` to show the toggles (without it they are not rendered).
 
 ### Text extraction & selection
 
@@ -536,7 +543,7 @@ It is styled through the CSSOM and the library's own stylesheet, so it works und
 <DocViewer source={file} pagination thumbnails={{ defaultOpen: true, width: 100 }} />
 ```
 
-Thumbnails are rendered lazily as they scroll into view and evicted when far away, so a 500-page PDF costs nothing until you open the sidebar. PDFs get real rasterized thumbnails (one at a time, cached); other formats show a scaled, inert copy of the page. The current page is highlighted and kept in view; clicking jumps to it. Under 560px the sidebar overlays the document. From the core: `createThumbnailStrip(controller, { container, width })`.
+Thumbnails are rendered lazily as they scroll into view and evicted when far away, so a 500-page PDF costs nothing until you open the sidebar. PDFs and TIFFs get real rasterized thumbnails (one at a time, cached); other formats show a scaled, inert copy of the page. The current page is highlighted and kept in view; clicking jumps to it. Under 560px the sidebar overlays the document. From the core: `createThumbnailStrip(controller, { container, width })`.
 
 ### Outline sidebar
 
@@ -777,6 +784,7 @@ detectFromBytes(new Uint8Array([0x89,0x50]))  // → 'image' (PNG)
 ```
 
 - OOXML files (`.docx`/`.xlsx`/`.pptx`) are all ZIPs — detection peeks at the internal part names (`word/`, `xl/`, `ppt/`) to tell them apart **without unzipping**. An OpenDocument spreadsheet (`.ods`) is recognized by its stored `mimetype` entry.
+- An EPUB is a ZIP whose first entry is a stored `mimetype` file (`application/epub+zip`); TIFF is recognised by its `II*\0` / `MM\0*` header and RTF by a leading `{\rtf`, so all three work without a filename.
 - Anything that isn't a known binary but looks like text falls back to `'text'`.
 - Legacy `.doc`/`.ppt` throw [`UnsupportedFormatError`](#error-handling); truly unknown input throws `FormatDetectionError`.
 
@@ -1026,6 +1034,9 @@ try {
 | `PDF_PASSWORD_REQUIRED` | pdf | The PDF is encrypted and no (correct) password was supplied, or the password callback returned `null`. | `{ reason: 'need' \| 'incorrect' \| 'cancelled' }` |
 | `PDF_INVALID` | pdf | pdf.js could not parse the file (corrupt / not a PDF). | `{ cause }` |
 | `OFFICE_ENCRYPTED` | docx, xlsx, pptx | The Office file is password-protected. These can't be opened in the browser; remove the password first. | `{ cause }` when reported by the spreadsheet engine |
+| `TIFF_INVALID` | tiff | The file is not a readable classic TIFF (damaged, truncated before the first page, BigTIFF), or a page is larger than 100 megapixels / 32 767 px on a side. | `{ width, height }` for oversized pages |
+| `EPUB_ENCRYPTED` | epub | The book is DRM-protected (`META-INF/encryption.xml` encrypts something other than fonts), so its content can't be read. | `{ encrypted }` — the first encrypted paths |
+| `EPUB_INVALID` | epub | Not a readable EPUB: not a zip, missing/broken `container.xml` or package file, or no readable chapters. | `{ cause }` for zip errors |
 | `XLSX_TOO_LARGE` | xlsx | An OpenDocument spreadsheet repeats cells more than 2 million times (a tiny file can describe billions of cells), which would freeze the tab. | `{ maxCells }` |
 | `DOMException` (`name: 'AbortError'`) | The render was cancelled via `signal`. | Ignore. |
 | `Error` (generic) | Network/`fetch` failure, corrupt file, or engine error. | Retry / show the message. |
@@ -1188,12 +1199,13 @@ const DocViewer = dynamic(
 The package is built around **dynamic imports**, so you only pay for the formats you actually render:
 
 - The core entry (`renderDocument` + detection) is tiny.
-- Each engine — pdf.js, docx-preview, SheetJS (`@e965/xlsx`), pptx-preview — is imported **the first time that format is rendered**. Show only PDFs, and SheetJS/PowerPoint code never reaches the user.
+- Each engine — pdf.js, docx-preview, SheetJS (`@e965/xlsx`), pptx-preview, utif2 (TIFF) — is imported **the first time that format is rendered**. Show only PDFs, and SheetJS/PowerPoint code never reaches the user.
 - The heaviest extras load **on demand, conditionally**:
   - `emf-converter` — only when a PPTX actually contains an EMF/WMF metafile.
   - `marked` + `dompurify` — only when a Markdown file is opened.
-  - `jszip` — only for PPTX media extraction.
+  - `jszip` — only for PPTX media extraction and EPUB books.
   - `highlight.js` — only when a code, JSON or Markdown file with code fences is opened and highlighting is on: the core (about 22 KB gzipped before your bundler minifies it) plus one grammar of 1–6 KB gzipped (JavaScript/TypeScript also load the small XML grammar for JSX). Languages are never auto-detected, so no other grammar is fetched. Set `code={{ highlight: false }}` to skip it entirely.
+  - `utif2` (with its `pako` dependency) — only when a TIFF is opened. EPUB and RTF need no engine beyond `jszip`/DOMPurify (RTF is parsed by built-in code).
 
 `"sideEffects": false` lets bundlers tree-shake unused exports.
 
@@ -1202,6 +1214,9 @@ The package is built around **dynamic imports**, so you only pay for the formats
 ## Security
 
 - **Everything is client-side.** Files are never uploaded; nothing leaves the browser.
+- **EPUB is untrusted markup.** Chapters are parsed inertly, sanitized with DOMPurify (no scripts, frames, forms, `<style>`/`<link>`, or event handlers), stripped of the book's CSS and inline styles, and walked a second time: images resolve only from inside the zip (object URLs, revoked on destroy) and anything remote, unresolvable or using `url(...)` is removed; zip paths are percent-decoded and refused when they climb out of the archive; links open `http(s)`/`mailto` in a new tab with `rel="noopener noreferrer"` and every other scheme is dropped; element ids are namespaced per chapter. Archives are inflated through a counting stream that ignores the sizes in the zip headers: an entry is abandoned as soon as it passes its limit or an implausible compression ratio, and the whole book is capped at 200 MB inflated (a decompression bomb gets a placeholder and an `epub/size-limit` warning, not a frozen tab). If DOMPurify can't be loaded the book is shown as plain text.
+- **RTF becomes DOM, never markup.** The parser is iterative (deep nesting or a huge `\bin` length can't hang or overflow it), the page is built with `createElement`/`textContent` only, and links are limited to `http`, `https` and `mailto`.
+- **TIFF files are bounds-checked before decoding.** The image directory is read by the library itself with every count, offset and dimension validated (utif2's own parser is only given validated pixel data), so a hostile file can't ask for billions of values or a gigapixel canvas; the total tag data read, the number of directories visited and overlapping directories/value ranges are capped across the whole file, not per tag.
 - **Markdown and HTML are sanitized.** Untrusted Markdown can contain raw HTML; the generated HTML is run through **DOMPurify** before it touches the DOM, stripping `<script>`, inline event handlers (`onerror`, …), `javascript:`/`vbscript:` URLs and `<iframe>`s. Syntax highlighting never uses `innerHTML`: highlighted code is rebuilt from `createElement`/text nodes and only used when its text equals the source. HTML files are sanitized the same way **and** displayed inside an `<iframe sandbox>` with every permission off, so nothing in them can run, navigate, or reach your page.
 - **No `eval`, no remote code.** Rendering engines parse bytes; they don't execute document scripts.
 - **Undecodable/missing images fail closed** — e.g. a PPTX metafile that can't be rasterized is hidden rather than rendered as a broken element.
@@ -1236,7 +1251,7 @@ Types ship with the package — no `@types/*` needed.
 
 ```ts
 import type {
-  DocType,        // 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'image' | 'text' | 'markdown' | 'csv' | 'video' | 'audio' | 'html' | 'json' | 'code'
+  DocType,        // 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'image' | 'text' | 'markdown' | 'csv' | 'video' | 'audio' | 'html' | 'json' | 'code' | 'tiff' | 'epub' | 'rtf'
   AnyDocType,     // DocType | string (custom renderers)
   DocSource,      // string | File | Blob | ArrayBuffer | Uint8Array
   RenderOptions,

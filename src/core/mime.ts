@@ -15,6 +15,9 @@ export const DEFAULT_EXT: Record<DocType, string> = {
   html: 'html',
   json: 'json',
   code: 'txt',
+  tiff: 'tiff',
+  epub: 'epub',
+  rtf: 'rtf',
 }
 
 /** Best-effort MIME type per format (used when building Blob URLs). */
@@ -32,6 +35,9 @@ export const DEFAULT_MIME: Record<DocType, string> = {
   html: 'text/html',
   json: 'application/json',
   code: 'text/plain',
+  tiff: 'image/tiff',
+  epub: 'application/epub+zip',
+  rtf: 'application/rtf',
 }
 
 /** `document.<ext>` fallback name for a format. */
@@ -70,6 +76,9 @@ const MIME_TO_TYPE: Record<string, DocType> = {
   'application/x-yaml': 'code',
   'text/yaml': 'code',
   'application/sql': 'code',
+  'application/epub+zip': 'epub',
+  'application/rtf': 'rtf',
+  'text/rtf': 'rtf',
 }
 
 /**
@@ -81,6 +90,7 @@ export function docTypeFromMime(mime: string | undefined): DocType | undefined {
   if (!mime) return undefined
   const essence = mime.split(';')[0]!.trim().toLowerCase()
   if (!essence) return undefined
+  if (essence === 'image/tiff' || essence === 'image/tif' || essence === 'image/x-tiff') return 'tiff'
   if (essence.startsWith('image/')) return 'image'
   if (essence.startsWith('video/')) return 'video'
   if (essence.startsWith('audio/')) return 'audio'
