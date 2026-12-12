@@ -436,15 +436,20 @@ Releases are automated with
 [release-please](https://github.com/googleapis/release-please). Nobody bumps the
 version or edits `CHANGELOG.md` by hand.
 
-1. Conventional commits land on `main` via squash-merged PRs.
+1. Conventional commits land on `main` through pull requests merged with a merge
+   commit, so every commit's message reaches the changelog.
 2. release-please opens/updates a **"chore(main): release x.y.z"** PR that bumps
    the version and writes the changelog from those commits.
 3. Merging that PR creates a git tag + GitHub Release, which triggers the
    *Release* workflow to `npm publish` the new version (with provenance) and the
    *Deploy demo* workflow to publish the playground to GitHub Pages.
 
-One-time repository setup: an **`NPM_TOKEN`** secret (npm *automation* token).
-`GITHUB_TOKEN` is provided by Actions.
+Publishing uses npm **trusted publishing**: npm trusts this repository's
+`release.yml` workflow through GitHub's OIDC identity, so there is no npm token
+to store or renew. One-time setup on npmjs.com: package **omni-doc-viewer** →
+*Settings* → *Trusted publishing* → GitHub Actions, repository
+`akbhuker/omni-doc-viewer`, workflow `release.yml`. If a publish fails with
+`404 Not Found - PUT`, check that this link still exists. `GITHUB_TOKEN` is provided by Actions.
 
 ---
 

@@ -7,7 +7,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  id-token: write # for npm provenance
+  id-token: write # npm trusted publishing (OIDC) and provenance
 
 jobs:
   # 1) release-please maintains a "release PR" that bumps the version and
@@ -35,15 +35,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 10
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@^11.5.1
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
-      - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # No token: npm exchanges this workflow's GitHub OIDC identity for a
+      # short-lived publish credential. This only works because the package is
+      # linked to akbhuker/omni-doc-viewer + release.yml under "Trusted
+      # publishing" on npmjs.com. Provenance is attached automatically.
+      - run: npm publish --access public
