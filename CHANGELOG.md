@@ -7,6 +7,41 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). Do not edit it by
 hand — write good commit messages instead.
 
+## [0.2.1](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.0...omni-doc-viewer-v0.2.1) (2026-12-12)
+
+
+### Features
+
+* **code:** syntax highlighting and fast large code and text files ([02a91b7](https://github.com/akbhuker/omni-doc-viewer/commit/02a91b7af5bff35f7639e91ebffdf200a2c07242))
+* **code:** syntax highlighting for code, json and markdown code blocks ([958ab71](https://github.com/akbhuker/omni-doc-viewer/commit/958ab7189ca7730664c9691253199928a1044a77))
+* **core:** getText(), selection events and a watermark option ([73aa284](https://github.com/akbhuker/omni-doc-viewer/commit/73aa28420fff9af865e34716e65c94adb9b62f10))
+* **core:** getText(), selection events and a watermark option ([d67b1e9](https://github.com/akbhuker/omni-doc-viewer/commit/d67b1e9202be224c2df1cf671e6147a945501a98))
+* **core:** render tiff, epub and rtf documents ([0be5116](https://github.com/akbhuker/omni-doc-viewer/commit/0be5116bd81cc23acbb52539cb08a57cf82c83ce))
+* **core:** render tiff, epub and rtf documents ([9265935](https://github.com/akbhuker/omni-doc-viewer/commit/9265935e6bc4b032fdffd431cb7667a847d2d4f2))
+* **react:** outline sidebar for pdf bookmarks, docx and markdown headings, pptx titles ([8f7b5fd](https://github.com/akbhuker/omni-doc-viewer/commit/8f7b5fd5539f48ab0e547c1b41de34fb3c852234))
+* **react:** outline sidebar for pdf bookmarks, docx and markdown headings, pptx titles ([153ae10](https://github.com/akbhuker/omni-doc-viewer/commit/153ae1010853f4790ba83e6f4b585da9ec691370))
+* **react:** search options, fit page, fullscreen and keyboard shortcuts ([81fe3de](https://github.com/akbhuker/omni-doc-viewer/commit/81fe3de0cb4559ae7be730db68472efb2a3d95ed))
+* **react:** search options, fit page, fullscreen, shortcuts and more spreadsheet formats ([46a7a36](https://github.com/akbhuker/omni-doc-viewer/commit/46a7a363097748f577c38a9cc843db69d4333667))
+* **xlsx:** excel-like sheets: fills, links, frozen panes, cell selection, all-sheet search ([ab260b6](https://github.com/akbhuker/omni-doc-viewer/commit/ab260b6a2f8d7acc5bc512c966a770fa79ebabd1))
+* **xlsx:** excel-like sheets: fills, links, frozen panes, cell selection, all-sheet search ([b2795e5](https://github.com/akbhuker/omni-doc-viewer/commit/b2795e526c6477f23c2f157b9122e5435e354f3a))
+* **xlsx:** open ods, fods, xlsm, xlsb, xltx and xltm spreadsheets ([f51a499](https://github.com/akbhuker/omni-doc-viewer/commit/f51a499f6acef56b893f6ce35105538493ac0d51))
+
+
+### Bug Fixes
+
+* **core:** detect uncompressed zips, decode legacy text, explain protected office files ([dab8cd2](https://github.com/akbhuker/omni-doc-viewer/commit/dab8cd2422964c2466db28924f20ec2bda606a2c))
+* **core:** keep search highlighting working with very many matches ([81582d6](https://github.com/akbhuker/omni-doc-viewer/commit/81582d61bd6e24b5fc32aaee7bfd3c1ee1c0c242))
+* **core:** let pages zoom past the viewer width and page through sheets ([415f9c2](https://github.com/akbhuker/omni-doc-viewer/commit/415f9c2941fbbc196373382f2661e8b0f38b964d))
+* **deps:** bump dompurify to 3.5.1 and verify it sanitizes before use ([6f29ded](https://github.com/akbhuker/omni-doc-viewer/commit/6f29ded86bae1847cb94e5d5986f473e08e9460c))
+* **pdf:** rotate the text and link layers with the page ([3c05f00](https://github.com/akbhuker/omni-doc-viewer/commit/3c05f007ba7d0bba10930571e00bd38c99babbce))
+* **xlsx:** honour hidden cells, search past merged cells and print every row ([c73e6c1](https://github.com/akbhuker/omni-doc-viewer/commit/c73e6c124870ad3929c8decccf2be0e545f576fe))
+* zoom past the viewer, sheet paging, printing, detection and text encoding ([4d8a9c6](https://github.com/akbhuker/omni-doc-viewer/commit/4d8a9c63e92532674f31b5c3ab27c7219221086c))
+
+
+### Performance Improvements
+
+* **text:** lay out large text files in chunks ([6e9312b](https://github.com/akbhuker/omni-doc-viewer/commit/6e9312b9b0ad3fbfd45b7235fc42eaf8310d4c62))
+
 ## [0.2.0](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.1.3...omni-doc-viewer-v0.2.0) (2026-08-31)
 
 
