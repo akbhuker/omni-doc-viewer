@@ -7,6 +7,8 @@ export {
   type ViewerState,
   type ToolbarItem,
   type ToolbarRenderContext,
+  type DocumentSelection,
+  type SelectionRect,
   type DocViewerLabels,
 } from './DocViewer'
 export { DEFAULT_LABELS } from './labels'
@@ -36,6 +38,7 @@ export {
   type RenderTuning,
   type OutlineItem,
   type OutlineProvider,
+  type WatermarkOptions,
 } from '../core/types'
 export { setPdfWorkerSrc } from '../core/renderers/pdf/worker'
 export { registerRenderer, unregisterRenderer } from '../core/registry'

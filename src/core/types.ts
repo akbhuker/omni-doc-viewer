@@ -109,6 +109,22 @@ export interface CodeTuning {
   maxHighlightLength?: number
 }
 
+/** Watermark text and look. Plain strings use the defaults. */
+export interface WatermarkOptions {
+  /** The text to repeat. Escaped before use; empty text means no watermark. */
+  text: string
+  /** 0..1. Default `0.15`. */
+  opacity?: number
+  /** Any CSS colour (no `var()`). Default `'#000000'`. */
+  color?: string
+  /** Font size in CSS px at 100% zoom. Default `24`. */
+  fontSize?: number
+  /** Degrees, clockwise-positive. Default `-30` (rising to the right). */
+  rotation?: number
+  /** Space in px between repeats. Default `100`. */
+  gap?: number
+}
+
 /** HTML document options. */
 export interface HtmlTuning {
   /**
@@ -348,6 +364,21 @@ export interface RenderResult {
    * absent, the rendered DOM is printed.
    */
   getPrintHtml?(): string
+  /**
+   * Plain text of one page (1-based) or, without `page`, of the whole document
+   * (pages joined by a blank line). Works for pages that are not rendered
+   * (virtualized) or not shown. Formats without it get a DOM-based fallback in
+   * the viewer controller.
+   */
+  getText?(page?: number, signal?: AbortSignal): Promise<string>
+  /**
+   * Rasterize one page (1-based) at `dpi` as a JPEG, for printing a watermarked
+   * PDF. `width`/`height` are the page's physical size in CSS px (96 dpi).
+   */
+  renderPageImage?(
+    page: number,
+    options: { dpi: number; signal?: AbortSignal },
+  ): Promise<{ blob: Blob; width: number; height: number }>
   /** In-document text search (see {@link SearchProvider}). */
   search?: SearchProvider
   /** Page thumbnails (see {@link ThumbnailProvider}). */

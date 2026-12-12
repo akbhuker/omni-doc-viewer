@@ -67,6 +67,7 @@ export const render: Renderer = async ({ container, bytes, signal }) => {
     type: 'image',
     meta: { type: 'image', pageCount: 1 },
     pages: [img],
+    getText: async () => '',
     destroy() {
       URL.revokeObjectURL(url)
       container.replaceChildren()

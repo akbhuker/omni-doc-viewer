@@ -35,6 +35,8 @@ import { DocViewer } from 'omni-doc-viewer/react'
   - [Lifecycle callbacks](#lifecycle-callbacks)
   - [Imperative API (`ref`)](#imperative-api-ref)
   - [Search in document](#search-in-document)
+  - [Text extraction & selection](#text-extraction--selection)
+  - [Watermark](#watermark)
   - [Theming, dark mode & CSP](#theming-dark-mode--csp)
   - [Customizing the toolbar & translations](#customizing-the-toolbar--translations)
 - [Core API (framework-agnostic)](#core-api-framework-agnostic)
@@ -93,6 +95,8 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Large tables stay smooth** — CSV files and spreadsheets are rendered as virtualized tables (only the visible rows exist in the DOM), with search over the whole data set, merged cells, column widths, number formats, and a configurable row cap.
 - **Clickable links** — URLs open in a new tab, internal links jump to the target page.
 - **Opt-in page navigation** — a polished, responsive toolbar: prev/next, jump-to-page, zoom, fit-width, fit-page, fullscreen, download, print, and a paged ⇄ continuous toggle, with keyboard shortcuts for zoom, print and fullscreen.
+- **Text extraction & selection events** — `getText()` returns the plain text of a page or the whole document (even PDF pages that were never rendered, spreadsheets as TSV), and `onSelectionChange` reports what the user selected with page-relative rectangles you can store as citations or annotations ([details](#text-extraction--selection)).
+- **Watermarks** — a repeated, rotated text overlay on every page that scales with zoom, survives virtualization and rotation, and is included when printing ([details](#watermark)).
 - **Find with options** — the find bar has match-case and whole-word toggles (also available from code).
 - **Document outline** — a table-of-contents sidebar from PDF bookmarks (nested, with named destinations and links), Word and Markdown headings, and PowerPoint slide titles ([details](#outline-sidebar)).
 - **Real images in PowerPoint** — EMF/WMF metafiles are rasterized to PNG, layout-inherited picture placeholders are positioned correctly (cases most viewers drop), and slide media is served as object URLs (no base64 inflation on the heap). Decks with broken `[Content_Types]`/relationship structures are repaired before rendering instead of silently showing 0 slides.
@@ -304,6 +308,8 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `onError` | `(error: Error) => void` | — | Fired if rendering fails. |
 | `onWarning` | `(warning: RenderWarning) => void` | — | Fired for recoverable problems the renderer worked around (see [Warnings](#warnings--diagnostics)). |
 | `onPageChange` | `(page: number, total: number) => void` | — | Fired when the current page changes (1-based). |
+| `onSelectionChange` | `(selection: DocumentSelection \| null) => void` | — | Fired (debounced ~100 ms) when the user's text selection inside the document changes; `null` when it collapses or leaves ([details](#text-extraction--selection)). |
+| `watermark` | `string \| WatermarkOptions` | — | Repeated, rotated text over every page. A visual deterrent only ([details](#watermark)). |
 | `theme` | `'light' \| 'dark' \| 'auto'` | — | Colour theme ([details](#theming-dark-mode--csp)). |
 | `styleNonce` | `string` | — | CSP nonce for injected stylesheets. |
 | `labels` | `Partial<DocViewerLabels>` | English | Translate / override any string ([details](#customizing-the-toolbar--translations)). |
@@ -419,7 +425,9 @@ function Reader({ file }: { file: File }) {
 | `rotate(delta?)`, `setRotation(0 \| 90 \| 180 \| 270)` | Rotation — PDFs natively, images via CSS; a no-op where unsupported (see `getState().capabilities.rotate`). |
 | `setViewMode('paged' \| 'continuous')`, `toggleViewMode()` | Layout. |
 | `search(query, options?)`, `findNext()`, `findPrev()`, `clearSearch()` | [In-document search](#search-in-document); `options` is `{ caseSensitive?, wholeWord? }`. |
-| `print()`, `download(filename?)` | Same as the toolbar buttons. CSV files and spreadsheets print every loaded row (for spreadsheets, of the current sheet). |
+| `print()`, `download(filename?)` | Same as the toolbar buttons. CSV files and spreadsheets print every loaded row (for spreadsheets, of the current sheet). With a [watermark](#watermark), PDFs are printed as page images so the watermark is on the paper. |
+| `getText(options?)` | Promise of the document's plain text: `{ page?, signal? }`. See [Text extraction & selection](#text-extraction--selection). |
+| `getSelection()` | The current text selection inside the document (`DocumentSelection`), or `null`. |
 | `toggleFullscreen()` | Enter / leave fullscreen on the viewer's root element (needs `pagination`). Returns a promise that always resolves: a refused request (for example, no user gesture) is ignored. Call it from a click handler. |
 | `getOutline()`, `goToOutlineItem(item)` | The document's [outline](#outline-sidebar) (an empty array when it has none), and go to one of its entries: its page and position, or its link in a new tab. |
 | `getState()`, `subscribe(listener)` | Read / observe the [viewer state](#createvieweroptions--the-viewer-controller). |
@@ -445,6 +453,80 @@ viewer.clearSearch()                                     // clears the query; ke
 The two toggles live in `getState().search` and survive `clearSearch()` and loading another document.
 
 Highlights use the CSS Custom Highlight API where available (no DOM changes), falling back to `<mark class="odv-hl">` wrappers — style them with `::highlight(odv-search)` / `::highlight(odv-search-active)` or `.odv-hl` / `.odv-hl-active`. Search is available for every format except images (`getState().capabilities.search`); for spreadsheets it covers the active sheet. The `<SearchBar>` component is exported from `omni-doc-viewer/react` if you want to place it yourself: pass `onOptionsChange={(options, query) => viewer.search(query, options)}` to show the toggles (without it they are not rendered).
+
+### Text extraction & selection
+
+**Reading the text.** `getText()` resolves the plain text of the document, or of one page. It does not depend on what is rendered: PDF pages that are virtualized away, spreadsheet sheets that are not open, and pages hidden in paged mode all work. Before a document has loaded it resolves `''`.
+
+```ts
+await viewer.getText()                    // whole document: pages joined by a blank line
+await viewer.getText({ page: 3 })         // one page (1-based); '' when there is no such page
+await viewer.getText({ signal })          // abortable; rejects with an AbortError
+```
+
+| Format | Result |
+|---|---|
+| PDF | Text from pdf.js for each page: a new line where the line ends or the baseline moves, a space between words that are visibly apart. |
+| CSV, spreadsheets | Tab-separated values built from the data, not from the rows on screen. Tabs and line breaks inside a cell become spaces. Spreadsheets skip hidden rows and columns (unless `xlsx.showHiddenCells`); a page is a sheet, and the whole workbook lists each sheet under its name. |
+| Text, code, JSON | The displayed text (code and JSON without line numbers; JSON as pretty-printed). |
+| HTML | The text of the sanitized markup shown in the iframe (scripts, styles and the `<head>` are left out). |
+| DOCX, PPTX, Markdown | The rendered text: a new line at each block, `<br>` and table row, a tab between table cells. Works for pages that are `display: none`. |
+| Images, video, audio | `''` |
+
+Custom renderers can provide `getText(page?)` on their `RenderResult`; without it the DOM walk above is used.
+
+**Selections.** Pass `onSelectionChange` to hear about the user's selection:
+
+```tsx
+<DocViewer
+  source={file}
+  pagination
+  onSelectionChange={(selection) => {
+    if (!selection) return                    // collapsed, or moved outside the document
+    save({ text: selection.text, page: selection.page, rects: selection.rects })
+  }}
+/>
+```
+
+```ts
+interface DocumentSelection {
+  text: string
+  page: number                  // the page the selection starts on (the active sheet for spreadsheets, 1 for single-flow formats)
+  rects: Array<{ page: number; x: number; y: number; width: number; height: number }>
+  range: Range                  // a copy of the DOM range
+}
+```
+
+`rects` are fractions (0–1) of each **page box**, one rectangle per line of text, so they do not change with zoom or scroll and can be stored as citations or drawn later as highlights (`left: x * 100%`, `top: y * 100%`, …). For formats without pages (Markdown, text, CSV, …) the page box is the whole content. For a PDF rotated in the viewer, the rectangles are reported on the page as it is unrotated.
+
+Behaviour: reports are debounced by about 100 ms; only selections *inside the document* are reported, so text selected in the toolbar or the search box is not (and moving the selection there reports `null`). `getSelection()` reads the current selection immediately, without waiting. It works for the PDF text layer, DOCX, PPTX, Markdown, text, code and tables. Text inside an HTML document's sandboxed iframe cannot be observed. The listener is removed when the viewer is destroyed.
+
+### Watermark
+
+```tsx
+<DocViewer source={file} pagination watermark="CONFIDENTIAL" />
+
+<DocViewer
+  source={file}
+  pagination
+  watermark={{ text: 'user@example.com', opacity: 0.2, color: '#c00', fontSize: 28, rotation: -30, gap: 120 }}
+/>
+```
+
+| Option | Default | |
+|---|---|---|
+| `text` | — | The text to repeat. It is escaped, so it can contain anything; empty means no watermark. |
+| `opacity` | `0.15` | 0–1. |
+| `color` | `'#000000'` | Any CSS colour (not `var()`). |
+| `fontSize` | `24` | CSS px at 100% zoom; it grows and shrinks with zoom. |
+| `rotation` | `-30` | Degrees. |
+| `gap` | `100` | Space in px between repeats. |
+
+The text is laid over every page (PDF page, slide, Word page) or, for formats without pages (Markdown, text, tables, …), over the whole content. It cannot be clicked, selected or found by search, and is not part of `getText()`. It follows the page through zoom, rotation, paged/continuous switches and PDF virtualization, and it is printed: DOM-printed formats include it, and a **PDF is printed as page images** (about 150 dpi, rendered one page at a time) instead of from the original file, so the watermark reaches the paper. That makes printing a watermarked PDF slower and the printout non-selectable: **every page is rasterized, roughly N pages × ~100 ms** (more for pages heavy with images or vector art), so a large PDF takes a while before the print dialog opens; if a page cannot be rendered, nothing is printed and `onWarning` gets `print/watermark-failed` rather than an unwatermarked copy. Change it at any time without reloading: update the prop, or call `setWatermark()` on the controller.
+
+> **A watermark is a visual deterrent, not protection.** `download()` and the toolbar's download button give the **original file** without it, `getText()` returns the unmarked text, and anyone with the file or the page can remove an overlay. Use it to discourage casual sharing and to mark screenshots and printouts, not to enforce confidentiality.
+
+It is styled through the CSSOM and the library's own stylesheet, so it works under a strict CSP (set `styleNonce` for the `<style>` fallback). The tile is a small SVG `data:` image, so `img-src` must allow `data:` (the library's image rendering already requires it). In the core API, pass `watermark` to `createViewer()` (or call `setWatermark()`); it is a viewer option, not a `renderDocument()` option. The `WatermarkOptions` type is exported from both entry points.
 
 ### Thumbnails sidebar
 
@@ -631,7 +713,7 @@ interface ViewerState {
 }
 ```
 
-The controller has the same methods as the React [`ViewerHandle`](#imperative-api-ref) (except `toggleFullscreen()`, which is React-level) plus `load(source, overrides?)`, `reload()`, `getResult()` and `destroy()`.
+The controller has the same methods as the React [`ViewerHandle`](#imperative-api-ref) (except `toggleFullscreen()`, which is React-level) plus `load(source, overrides?)`, `reload()`, `getResult()`, `setWatermark(watermark)` and `destroy()`. Its options also take `onSelectionChange` and `watermark` (see [Text extraction & selection](#text-extraction--selection) and [Watermark](#watermark)).
 
 ### `RenderResult`
 
@@ -648,6 +730,8 @@ interface RenderResult {
   rotate?(deg): Promise<void> | void           // native rotation
   goToPage?(n): void                           // e.g. switch spreadsheet tab
   getPrintHtml?(): string                      // full printable HTML when the DOM only holds a window of the data
+  getText?(page?, signal?): Promise<string>    // plain text of a page / the whole document
+  renderPageImage?(page, { dpi, signal }): Promise<{ blob, width, height }>   // page raster, used to print a watermarked PDF
   search?: SearchProvider                      // in-document search
   thumbnails?: ThumbnailProvider               // page thumbnails
   outline?: OutlineProvider                    // table of contents: items() and goTo(item); only set when the document has entries

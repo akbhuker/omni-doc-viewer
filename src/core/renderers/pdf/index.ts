@@ -1,4 +1,5 @@
 import { RenderError, type PdfPasswordReason, type Renderer } from '../../types'
+import { joinPages, pdfItemsText } from '../../text-extract'
 import { injectPdfLayerStyles } from './css'
 import { createLinkService } from './links'
 import { createPdfOutlineProvider } from './outline'
@@ -496,6 +497,49 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
       await rerenderAll()
     },
     onPageRendered,
+    /** Text straight from pdf.js, so unrendered (virtualized) pages work too. */
+    async getText(page, signal) {
+      const read = async (n: number): Promise<string> => {
+        if (n < 1 || n > pdf.numPages) return ''
+        const p = await pdf.getPage(n)
+        try {
+          const content = await p.getTextContent()
+          return pdfItemsText(content.items)
+        } finally {
+          p.cleanup()
+        }
+      }
+      if (page !== undefined) return read(page)
+      const parts: string[] = []
+      for (let n = 1; n <= pdf.numPages; n++) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        parts.push(await read(n))
+      }
+      return joinPages(parts)
+    },
+    /** One page as a JPEG at `dpi`, in the document's own orientation (used to print with a watermark). */
+    async renderPageImage(pageNumber, { dpi, signal: abortSignal }) {
+      const p = await pdf.getPage(pageNumber)
+      try {
+        if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        const viewport = p.getViewport({ scale: dpi / 72 })
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.floor(viewport.width))
+        canvas.height = Math.max(1, Math.floor(viewport.height))
+        const ctx = canvas.getContext('2d')
+        if (!ctx) throw new Error('Canvas 2D is not available.')
+        ctx.fillStyle = '#fff' // JPEG has no alpha
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        await p.render({ canvasContext: ctx, viewport }).promise
+        if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
+        canvas.width = canvas.height = 0 // free the backing store now
+        if (!blob) throw new Error('Could not encode the page image.')
+        return { blob, width: (viewport.width / dpi) * 96, height: (viewport.height / dpi) * 96 }
+      } finally {
+        p.cleanup()
+      }
+    },
     destroy() {
       destroyed = true
       try {
