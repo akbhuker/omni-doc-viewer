@@ -1,9 +1,10 @@
-import { type Renderer } from '../types'
+import { type Renderer, type RenderWarning } from '../types'
 import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from './text'
 import { loadSanitizer } from '../sanitize'
 import { ensureStyles } from '../styles'
 import { cleanTitle, createDomOutline } from '../outline'
+import { TOKEN_CSS, DEFAULT_MAX_HIGHLIGHT, canHighlight, highlightHtml, languageFor, replaceWithHighlighted } from './code-highlight'
 
 /**
  * Render Markdown to HTML. `marked` and `dompurify` are imported lazily, so a
@@ -13,7 +14,7 @@ import { cleanTitle, createDomOutline } from '../outline'
  * DOMPurify before it touches the DOM — this strips `<script>`, inline event
  * handlers, `javascript:` URLs, etc., preventing XSS from a malicious document.
  */
-export const render: Renderer = async ({ container, bytes }) => {
+export const render: Renderer = async ({ container, bytes, options, warn }) => {
   const source = decodeText(bytes)
 
   const article = document.createElement('article')
@@ -25,6 +26,7 @@ export const render: Renderer = async ({ container, bytes }) => {
     const DOMPurify = await loadSanitizer()
     const rawHtml = await marked.parse(source, { gfm: true, breaks: false })
     article.innerHTML = DOMPurify.sanitize(rawHtml)
+    if (options.code?.highlight !== false) await highlightFences(article, options.code?.maxHighlightLength ?? DEFAULT_MAX_HIGHLIGHT, warn)
   } catch {
     // If parsing/sanitizing is unavailable, fall back to readable plain text.
     const pre = document.createElement('pre')
@@ -55,6 +57,33 @@ export const render: Renderer = async ({ container, bytes }) => {
   }
 }
 
+/**
+ * Highlight fenced blocks (`pre > code.language-x`) of already-sanitized HTML.
+ * Only the code element's children are replaced, with nodes built from
+ * `createElement` / text nodes (never `innerHTML`), and only when the text is
+ * unchanged. `maxLength` is a budget shared by every fence in the document.
+ * Unknown languages stay plain; a load failure leaves the rest plain and warns once.
+ */
+async function highlightFences(article: HTMLElement, maxLength: number, warn: (w: RenderWarning) => void): Promise<void> {
+  let budget = maxLength
+  for (const code of article.querySelectorAll<HTMLElement>('pre > code[class*="language-"]')) {
+    const lang = /(?:^|\s)language-(\S+)/.exec(code.className)?.[1]
+    const text = code.textContent ?? ''
+    if (!languageFor(lang) || !canHighlight(text, budget)) continue
+    budget -= text.length
+    try {
+      const html = await highlightHtml(text, lang!)
+      if (html !== undefined) replaceWithHighlighted(code, html, text)
+    } catch (err) {
+      warn({
+        code: 'code/highlight-failed',
+        message: `Syntax highlighting could not be loaded; showing plain code. ${err instanceof Error ? err.message : ''}`.trim(),
+      })
+      return
+    }
+  }
+}
+
 const MARKDOWN_CSS = `
 .odv-markdown{max-width:820px;margin:0 auto;padding:24px 28px;
   font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
@@ -82,4 +111,5 @@ const MARKDOWN_CSS = `
 
 function injectMarkdownStyles(): void {
   ensureStyles('odv-markdown-styles', MARKDOWN_CSS)
+  ensureStyles('odv-code-tokens', TOKEN_CSS)
 }

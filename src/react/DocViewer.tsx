@@ -227,6 +227,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     csv,
     xlsx,
     html,
+    code,
   },
   ref,
 ): ReactElement {
@@ -273,6 +274,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     csv,
     xlsx,
     html,
+    code,
     theme,
     initialZoom,
     gestures,

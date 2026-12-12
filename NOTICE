@@ -25,6 +25,8 @@ it wraps these engines behind a unified API and does not modify them.
     https://github.com/markedjs/marked
 - DOMPurify — Apache License 2.0 (dual Apache-2.0/MPL-2.0)
     https://github.com/cure53/DOMPurify
+- highlight.js — BSD 3-Clause License
+    https://github.com/highlightjs/highlight.js
 
 Full license texts are available in each package's distribution under
 node_modules/<package>/.

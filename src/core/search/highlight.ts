@@ -49,8 +49,14 @@ export function createHighlighter(name = 'odv-search'): Highlighter {
         registry.delete(`${name}-active`)
         const all = targets.map((t) => t.range)
         const active = targets.filter((t) => t.active).map((t) => t.range)
-        if (all.length) registry.set(name, new HighlightCtor(...all))
-        if (active.length) registry.set(`${name}-active`, new HighlightCtor(...active))
+        // Not `new Highlight(...ranges)`: spreading 100k+ ranges overflows the call stack.
+        const make = (ranges: Range[]): unknown => {
+          const h = new HighlightCtor()
+          for (const r of ranges) h.add(r)
+          return h
+        }
+        if (all.length) registry.set(name, make(all))
+        if (active.length) registry.set(`${name}-active`, make(active))
       },
       clear() {
         registry.delete(name)
