@@ -1,9 +1,14 @@
-import { RenderError, type Renderer, type SearchProvider } from '../../types'
-import { createVirtualTable, type TableSource, type VirtualTable } from '../../table/VirtualTable'
-import { createTableSearchProvider } from '../../table/search'
+import { RenderError, type Renderer } from '../../types'
+import { createVirtualTable, scrollParent, type CellInfo, type TableSource, type VirtualTable } from '../../table/VirtualTable'
 import { tablePrintHtml } from '../../table/print'
 import { assertOdsSize } from './ods'
 import { joinPages, rowsToTsv } from '../../text-extract'
+import { createFillResolver } from './style'
+import { readFrozenPanes, type FrozenPane } from './frozen'
+import { externalHref, parseInternalRef } from './links'
+import { createWorkbookSearch } from './search'
+
+export { MAX_SEARCH_MATCHES } from './search'
 
 export const DEFAULT_MAX_ROWS = 200_000
 
@@ -11,6 +16,22 @@ interface SheetInfo {
   name: string
   hidden: number
   ws: any
+  pane?: FrozenPane
+}
+
+interface SheetContext {
+  /** Whether an internal hyperlink target points somewhere in this workbook. */
+  isInternalLink(target: string): boolean
+  fillOf: ReturnType<typeof createFillResolver>
+  pane?: FrozenPane
+}
+
+interface SheetBundle {
+  source: TableSource
+  truncated?: { rows: number; total: number }
+  hidden?: { rows: number; cols: number }
+  /** Nearest visible grid cell for an absolute sheet cell (0-based). */
+  locate(row: number, col: number): { row: number; col: number } | undefined
 }
 
 interface SheetExtent {
@@ -49,9 +70,10 @@ function sheetSource(
   ws: any,
   maxRows: number,
   showHidden: boolean,
-): { source: TableSource; truncated?: { rows: number; total: number }; hidden?: { rows: number; cols: number } } {
+  ctx: SheetContext,
+): SheetBundle {
   const ext = sheetExtent(XLSX, ws, maxRows)
-  if (!ext) return { source: { rowCount: 0, colCount: 1, header: ['A'], getRows: () => [] } }
+  if (!ext) return { source: { rowCount: 0, colCount: 1, header: ['A'], getRows: () => [] }, locate: () => undefined }
   const { range, rowCount, colCount, truncated } = ext
   const cols: Array<{ wpx?: number; wch?: number; hidden?: boolean } | undefined> = ws['!cols'] ?? []
   const rowInfo: Array<{ hidden?: boolean } | undefined> = ws['!rows'] ?? []
@@ -150,12 +172,41 @@ function sheetSource(
     }) as string[][]
   const pick = (row: string[]): string[] => (visCols ? visCols.map((c) => row[c] ?? '') : row)
 
+  // Frozen panes count from sheet row 1 / column A; the table starts at the used range.
+  const fzRowsRaw = Math.min(rowCount, Math.max(0, (ctx.pane?.rows ?? 0) - range.s.r))
+  const fzColsRaw = Math.min(colCount, Math.max(0, (ctx.pane?.cols ?? 0) - range.s.c))
+  const fzRows = allColsHidden ? 0 : rowBefore ? rowBefore[fzRowsRaw]! : fzRowsRaw
+  const fzCols = colBefore ? colBefore[fzColsRaw]! : fzColsRaw
+  const frozen = fzRows > 0 || fzCols > 0 ? { rows: fzRows, cols: fzCols } : undefined
+
+  // Presentation of one cell, read from the parsed sheet only when its row renders.
+  const RIGHT: CellInfo = { align: 'right' }
+  const CENTER: CellInfo = { align: 'center' }
+  const getCellInfo = (row: number, col: number): CellInfo | undefined => {
+    const r = range.s.r + (visRows ? visRows[row]! : row)
+    const cell = ws[`${header[col]}${r + 1}`]
+    if (!cell) return undefined
+    const fill = cell.s ? ctx.fillOf(cell.s) : undefined
+    let link: CellInfo['link']
+    const target: unknown = cell.l?.Target
+    if (typeof target === 'string') {
+      const href = externalHref(target)
+      if (href) link = { href }
+      else if (ctx.isInternalLink(target)) link = { internal: target }
+    }
+    const align = cell.t === 'n' || cell.t === 'd' ? 'right' : cell.t === 'b' || cell.t === 'e' ? 'center' : undefined
+    if (!fill && !link) return align === 'right' ? RIGHT : align === 'center' ? CENTER : undefined
+    return { bg: fill?.bg, color: fill?.color, align, link }
+  }
+
   const source: TableSource = {
     rowCount: outRows,
     colCount: outCols,
     header,
     colWidths,
     merges,
+    frozen,
+    getCellInfo,
     getRows(start, end) {
       end = Math.min(end, outRows)
       if (end <= start) return []
@@ -193,7 +244,16 @@ function sheetSource(
     },
   }
   const hidden = hiddenRows + hiddenCols > 0 ? { rows: hiddenRows, cols: hiddenCols } : undefined
-  return { source, truncated, hidden }
+  const locate = (row: number, col: number): { row: number; col: number } | undefined => {
+    if (outRows === 0 || outCols === 0) return undefined
+    const r = Math.min(Math.max(0, row - range.s.r), rowCount)
+    const c = Math.min(Math.max(0, col - range.s.c), colCount)
+    return {
+      row: Math.min(rowBefore ? rowBefore[r]! : r, outRows - 1),
+      col: Math.min(colBefore ? colBefore[c]! : c, outCols - 1),
+    }
+  }
+  return { source, truncated, hidden, locate }
 }
 
 export const render: Renderer = async ({ container, bytes, options, warn }) => {
@@ -203,7 +263,8 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   // sheetRows bounds parsing work/memory; `!fullref` still tells us the real size.
   let wb: any
   try {
-    wb = XLSX.read(bytes, { type: 'array', sheetRows: maxRows + 1, cellStyles: true })
+    // bookFiles hands back the zip entries SheetJS already inflated (frozen panes are read from them).
+    wb = XLSX.read(bytes, { type: 'array', sheetRows: maxRows + 1, cellStyles: true, bookFiles: true })
   } catch (e) {
     // SheetJS reports encrypted workbooks (e.g. password-protected .xls) as a plain Error.
     if (/password|encrypt/i.test(e instanceof Error ? e.message : String(e))) {
@@ -214,10 +275,15 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
     throw e
   }
   const flags: Array<{ Hidden?: number }> = wb.Workbook?.Sheets ?? []
+  const panes = readFrozenPanes(wb.files, wb.SheetNames)
+  delete wb.files // the inflated archive is not needed once the pane tags are read
+  delete wb.keys
+  const fillOf = createFillResolver(wb.Themes)
   const all: SheetInfo[] = (wb.SheetNames as string[]).map((name, i) => ({
     name,
     hidden: flags[i]?.Hidden ?? 0,
     ws: wb.Sheets[name],
+    pane: panes[i],
   }))
   const sheets = options.xlsx?.showHiddenSheets ? all : all.filter((s) => !s.hidden)
   if (sheets.length === 0 && all.length > 0) sheets.push(...all) // everything hidden: show anyway
@@ -242,13 +308,16 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   // --- Sheet content area ---
   const content = document.createElement('div')
   content.className = 'odv-xlsx-content'
-  content.style.overflow = 'auto'
+  // Never a scroll container itself: the table scrolls (when this box is bounded) or the viewer's
+  // stage does, and the sticky header / frozen panes follow whichever it is. The notice stays below the table.
+  content.style.display = 'flex'
+  content.style.flexDirection = 'column'
+  content.style.minHeight = '0'
   content.style.flex = '1 1 auto'
   content.style.padding = '8px'
 
   const buttons: HTMLButtonElement[] = []
   let table: VirtualTable | undefined
-  let activeSearch: SearchProvider | undefined
   let truncated: { rows: number; total: number } | undefined
   const warned = new Set<number>()
   const warnedHidden = new Set<number>()
@@ -257,18 +326,60 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   let activeSource: TableSource | undefined
   let activeCut: { rows: number; total: number } | undefined
 
+  const bundles: Array<SheetBundle | undefined> = []
+  const sheetIndexByName = (name: string): number => {
+    const lower = name.toLowerCase()
+    return sheets.findIndex((s) => s.name.toLowerCase() === lower)
+  }
+  const ctx: Omit<SheetContext, 'pane'> = {
+    fillOf,
+    // Only links that land on a sheet we show are links; the rest stay text.
+    isInternalLink(target) {
+      const ref = parseInternalRef(target)
+      return !!ref && (ref.sheet === undefined || sheetIndexByName(ref.sheet) >= 0)
+    },
+  }
+  /** Built once per sheet (the search scans sheets that are not shown). */
+  function bundleFor(index: number): SheetBundle {
+    return (bundles[index] ??= sheetSource(XLSX, sheets[index]!.ws, maxRows, showHidden, { ...ctx, pane: sheets[index]!.pane }))
+  }
+
+  /** Follow a workbook-internal hyperlink: switch sheet, then select the cell. */
+  function followInternal(target: string): void {
+    const ref = parseInternalRef(target)
+    if (!ref) return
+    const index = ref.sheet === undefined ? active : sheetIndexByName(ref.sheet)
+    if (index < 0) return
+    if (index !== active) {
+      showSheet(index)
+      options.onNavigate?.(index + 1)
+    }
+    const at = bundleFor(index).locate(ref.row ?? 0, ref.col ?? 0)
+    if (at) table?.select({ row: at.row, col: at.col })
+  }
+
+  const workbookSearch = createWorkbookSearch({
+    sheetCount: sheets.length,
+    sourceOf: (i) => bundleFor(i).source,
+    current: () => (table && active >= 0 ? { index: active, table } : undefined),
+    show(i) {
+      showSheet(i)
+      options.onNavigate?.(i + 1)
+    },
+  })
+
   function showSheet(index: number): void {
     const sheet = sheets[index]
     if (!sheet || index === active) return
     active = index
-    activeSearch?.clear()
     table?.destroy()
     content.replaceChildren()
-    const { source, truncated: cut, hidden } = sheetSource(XLSX, sheet.ws, maxRows, showHidden)
+    const { source, truncated: cut, hidden } = bundleFor(index)
     activeSource = source
     activeCut = cut
-    table = createVirtualTable(content, source, { ariaLabel: sheet.name })
-    activeSearch = createTableSearchProvider(source, table)
+    table = createVirtualTable(content, source, { ariaLabel: sheet.name, onInternalLink: followInternal })
+    if (stage) table.setStickyInset(tabs.offsetHeight)
+    workbookSearch.sheetShown()
     if (hidden && !warnedHidden.has(index)) {
       warnedHidden.add(index)
       warn({
@@ -327,6 +438,20 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   root.appendChild(content)
   container.appendChild(root)
 
+  // When the viewer's stage scrolls the sheet, keep the tab bar in view above the column header.
+  const stage = scrollParent(content)
+  let tabsObserver: ResizeObserver | undefined
+  if (stage) {
+    tabs.style.position = 'sticky'
+    tabs.style.top = `${-(parseFloat(getComputedStyle(stage).paddingTop) || 0)}px`
+    tabs.style.zIndex = '5'
+    tabs.style.background = 'var(--odv-surface, #fff)'
+    if (typeof ResizeObserver === 'function') {
+      tabsObserver = new ResizeObserver(() => table?.setStickyInset(tabs.offsetHeight))
+      tabsObserver.observe(tabs)
+    }
+  }
+
   // Detect truncation on every sheet up front (cheap: reads two range strings).
   for (const s of sheets) {
     const cut = sheetExtent(XLSX, s.ws, maxRows)?.truncated
@@ -337,29 +462,10 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   }
   if (sheets.length > 0) showSheet(0)
 
-  // Search delegates to the active sheet (switch tabs to search another).
-  // The table provider always says page 1; report the active sheet instead so
-  // the viewer's page indicator doesn't jump back to sheet 1.
-  const search: SearchProvider = {
-    async search(q, o) {
-      if (!activeSearch) return { query: q, total: 0, matches: [] }
-      const page = active + 1
-      const r = await activeSearch.search(q, o)
-      return { ...r, matches: r.matches.map((m) => ({ ...m, page })) }
-    },
-    async select(i) {
-      if (!activeSearch) return { page: 1 }
-      const r = await activeSearch.select(i)
-      return { ...r, page: active + 1 }
-    },
-    clear: () => activeSearch?.clear(),
-  }
-
   /** One sheet as TSV, from the data (not the virtualized DOM), honouring hidden rows/columns. */
   async function sheetText(index: number, signal?: AbortSignal): Promise<string> {
-    const sheet = sheets[index]
-    if (!sheet) return ''
-    const source = index === active && activeSource ? activeSource : sheetSource(XLSX, sheet.ws, maxRows, showHidden).source
+    if (!sheets[index]) return ''
+    const { source } = bundleFor(index)
     const CHUNK = 2000
     const parts: string[] = []
     for (let start = 0; start < source.rowCount; start += CHUNK) {
@@ -374,7 +480,7 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   return {
     type: 'xlsx',
     meta: { type: 'xlsx', pageCount: sheets.length, truncated },
-    search,
+    search: workbookSearch.provider,
     // A page is a sheet; the whole workbook lists each sheet under its name.
     async getText(page, signal) {
       if (page !== undefined) return sheetText(page - 1, signal)
@@ -385,7 +491,9 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
     goToPage: (n) => showSheet(n - 1),
     getPrintHtml: () => (activeSource ? tablePrintHtml(activeSource, { notice: activeCut ? noticeText(activeCut) : undefined }) : ''),
     destroy() {
-      activeSearch?.clear()
+      workbookSearch.provider.clear()
+      workbookSearch.destroy()
+      tabsObserver?.disconnect()
       table?.destroy()
       container.replaceChildren()
     },

@@ -656,10 +656,11 @@ describe('createViewer — formats paged by the renderer (spreadsheets)', () => 
     expect(viewer.getState().pageCount).toBe(1)
   })
 
-  it('re-runs the active search when the sheet changes, without looping', async () => {
+  it('re-runs a page-scoped search when the page changes, without looping', async () => {
     const { host, scroller } = mount()
     let active = 1
     const provider = {
+      scope: 'page' as const,
       search: vi.fn(async (q: string) => ({ query: q, total: 2, matches: [] })),
       select: vi.fn(async () => ({ page: active, element: undefined as unknown as Element })),
       clear: vi.fn(),
@@ -686,9 +687,31 @@ describe('createViewer — formats paged by the renderer (spreadsheets)', () => 
     expect(provider.search).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps a document-scoped search (the default) when the page changes', async () => {
+    const { host, scroller } = mount()
+    for (const scope of [undefined, 'document'] as const) {
+      const provider = {
+        ...(scope ? { scope } : {}),
+        search: vi.fn(async (q: string) => ({ query: q, total: 3, matches: [{ page: 1, locator: 0 }] })),
+        select: vi.fn(async () => ({ page: 1 })),
+        clear: vi.fn(),
+      }
+      sheets({ search: provider })
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true })
+      await viewer.load(bytes, { type: 'xlsx' })
+      await viewer.search('fox')
+      expect(provider.search).toHaveBeenCalledTimes(1)
+      viewer.goToPage(2)
+      await new Promise((r) => setTimeout(r, 20))
+      expect(provider.search).toHaveBeenCalledTimes(1) // not repeated; the total survives
+      expect(viewer.getState().search).toMatchObject({ query: 'fox', total: 3, current: 1 })
+      viewer.destroy()
+    }
+  })
+
   it('does not search on page change when no query is active', async () => {
     const { host, scroller } = mount()
-    const provider = { search: vi.fn(async (q: string) => ({ query: q, total: 0, matches: [] })), select: vi.fn(), clear: vi.fn() }
+    const provider = { scope: 'page' as const, search: vi.fn(async (q: string) => ({ query: q, total: 0, matches: [] })), select: vi.fn(), clear: vi.fn() }
     sheets({ search: provider })
     viewer = createViewer({ host, scrollElement: scroller, pagination: true })
     await viewer.load(bytes, { type: 'xlsx' })

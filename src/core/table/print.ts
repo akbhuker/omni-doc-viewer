@@ -1,4 +1,5 @@
 import { buildMergeMaps, type TableSource } from './VirtualTable'
+import { escapeHtml } from './html'
 
 /** CSS for the markup produced by {@link tablePrintHtml}; included by the print frame. */
 export const PRINT_TABLE_CSS = `
@@ -11,10 +12,7 @@ export const PRINT_TABLE_CSS = `
 .odv-print-notice{margin:0 0 6px;font-size:11px;color:#555}
 `
 
-const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-export function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ESC[c]!)
-}
+export { escapeHtml }
 
 /**
  * A complete, plain, HTML-escaped table of every row in `source` (not just the

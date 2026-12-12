@@ -415,6 +415,12 @@ export interface SearchResult {
 
 /** Implemented by renderers that support in-document search. */
 export interface SearchProvider {
+  /**
+   * What one `search()` covers. `'document'` (the default) is the whole file,
+   * so changing page never repeats it; `'page'` covers only the page being
+   * shown, so the viewer searches again when the page changes.
+   */
+  scope?: 'document' | 'page'
   /** Find every match (highlighting them) and return them in document order. */
   search(query: string, options?: SearchOptions): Promise<SearchResult>
   /**

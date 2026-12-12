@@ -45,6 +45,7 @@ import { DocViewer } from 'omni-doc-viewer/react'
   - [`RenderResult`](#renderresult)
   - [Format detection](#format-detection)
   - [`normalizeSource(source)`](#normalizesourcesource)
+- [Spreadsheets](#spreadsheets)
 - [Configuration & per-format tuning](#configuration--per-format-tuning)
 - [Cancellation & timeouts](#cancellation--timeouts)
 - [Error handling](#error-handling)
@@ -116,7 +117,7 @@ Most "free" document viewers force a bad trade-off. They either:
 |---|---|---|---|
 | **PDF** | `.pdf` | [pdfjs-dist](https://github.com/mozilla/pdf.js) | `<canvas>` per page **+ selectable text layer**, virtualized |
 | **Word** | `.docx` | [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) | semantic, paginated HTML |
-| **Excel / OpenDocument** | `.xlsx` `.xls` `.xlsm` `.xlsb` `.xltx` `.xltm` `.ods` `.fods` | [SheetJS CE 0.20](https://github.com/SheetJS/sheetjs) via [`@e965/xlsx`](https://www.npmjs.com/package/@e965/xlsx) | sheet tabs + virtualized table (column letters, merged cells, column widths, number formats; hidden sheets, rows and columns hidden). Only the cell data is read: **macros in `.xlsm`/`.xlsb`/`.xltm` are never executed**. |
+| **Excel / OpenDocument** | `.xlsx` `.xls` `.xlsm` `.xlsb` `.xltx` `.xltm` `.ods` `.fods` | [SheetJS CE 0.20](https://github.com/SheetJS/sheetjs) via [`@e965/xlsx`](https://www.npmjs.com/package/@e965/xlsx) | sheet tabs + virtualized table (column letters, merged cells, column widths, number formats, cell fill colours, hyperlinks, frozen panes; hidden sheets, rows and columns hidden), cell selection and copy, search across every sheet — see [Spreadsheets](#spreadsheets). Only the cell data is read: **macros in `.xlsm`/`.xlsb`/`.xltm` are never executed**. |
 | **PowerPoint** | `.pptx` | [pptx-preview](https://www.npmjs.com/package/pptx-preview) + [emf-converter](https://www.npmjs.com/package/emf-converter) | HTML/CSS slides (EMF/WMF rasterized) |
 | **Image** | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.svg` `.bmp` `.avif` `.ico` | native | `<img>` |
 | **Markdown** | `.md` `.markdown` `.mdown` `.mkd` | [marked](https://github.com/markedjs/marked) + [DOMPurify](https://github.com/cure53/DOMPurify) (+ [highlight.js](https://highlightjs.org/) for code fences) | sanitized HTML, fenced code highlighted |
@@ -452,7 +453,7 @@ viewer.clearSearch()                                     // clears the query; ke
 
 The two toggles live in `getState().search` and survive `clearSearch()` and loading another document.
 
-Highlights use the CSS Custom Highlight API where available (no DOM changes), falling back to `<mark class="odv-hl">` wrappers — style them with `::highlight(odv-search)` / `::highlight(odv-search-active)` or `.odv-hl` / `.odv-hl-active`. Search is available for every format except images (`getState().capabilities.search`); for spreadsheets it covers the active sheet. The `<SearchBar>` component is exported from `omni-doc-viewer/react` if you want to place it yourself: pass `onOptionsChange={(options, query) => viewer.search(query, options)}` to show the toggles (without it they are not rendered).
+Highlights use the CSS Custom Highlight API where available (no DOM changes), falling back to `<mark class="odv-hl">` wrappers — style them with `::highlight(odv-search)` / `::highlight(odv-search-active)` or `.odv-hl` / `.odv-hl-active`. Search is available for every format except images (`getState().capabilities.search`); for spreadsheets it covers **every visible sheet** (see [Spreadsheets](#spreadsheets)). The `<SearchBar>` component is exported from `omni-doc-viewer/react` if you want to place it yourself: pass `onOptionsChange={(options, query) => viewer.search(query, options)}` to show the toggles (without it they are not rendered).
 
 ### Text extraction & selection
 
@@ -584,7 +585,7 @@ The viewer is styled entirely through `--odv-*` custom properties (toolbar, stag
 .my-viewer { --odv-page-filter: invert(0.9) hue-rotate(180deg); }
 ```
 
-Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, `--odv-toolbar-bg`, `--odv-toolbar-fg`, `--odv-toolbar-hover`, `--odv-toolbar-active`, `--odv-input-bg`, `--odv-input-border`, `--odv-accent`, `--odv-accent-ring`, `--odv-page-bg`, `--odv-page-shadow`, `--odv-page-filter`, `--odv-highlight`, `--odv-highlight-active`, `--odv-selection`, `--odv-surface`, `--odv-surface-alt`, `--odv-error`, and the syntax colours `--odv-code-comment`, `--odv-code-keyword`, `--odv-code-string`, `--odv-code-number`, `--odv-code-title`, `--odv-code-attr`, `--odv-code-builtin`, `--odv-code-addition`, `--odv-code-deletion`. When no `theme` is passed nothing is tagged and the light defaults apply — existing integrations look exactly as before.
+Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, `--odv-toolbar-bg`, `--odv-toolbar-fg`, `--odv-toolbar-hover`, `--odv-toolbar-active`, `--odv-input-bg`, `--odv-input-border`, `--odv-accent`, `--odv-accent-ring`, `--odv-page-bg`, `--odv-page-shadow`, `--odv-page-filter`, `--odv-highlight`, `--odv-highlight-active`, `--odv-selection`, `--odv-link` (spreadsheet links), `--odv-surface`, `--odv-surface-alt`, `--odv-error`, and the syntax colours `--odv-code-comment`, `--odv-code-keyword`, `--odv-code-string`, `--odv-code-number`, `--odv-code-title`, `--odv-code-attr`, `--odv-code-builtin`, `--odv-code-addition`, `--odv-code-deletion`. When no `theme` is passed nothing is tagged and the light defaults apply — existing integrations look exactly as before.
 
 **Content Security Policy.** Stylesheets are injected through constructable stylesheets (`adoptedStyleSheets`), which CSP `style-src` doesn't restrict; where that API is missing they fall back to `<style>` elements carrying your nonce: `<DocViewer styleNonce={nonce} />` or `renderDocument({ styleNonce })` / `setStyleNonce(nonce)`. Inline styles are set through the CSSOM (`element.style.x = …`), which is likewise CSP-clean. The pdf.js worker needs `worker-src` to allow its URL (or `blob:` when a CDN fallback is used).
 
@@ -805,7 +806,7 @@ renderDocument({ container, source, renderers: { dicom: async () => ({ render })
 <DocViewer source={file} renderers={{ pdf: async () => ({ render: myPdfRenderer }) }} />   // override a built-in
 ```
 
-Resolution order is per-call `renderers` → `registerRenderer()` → built-ins, for both detection rules and loaders. A custom renderer receives the same `RendererInput` as the built-ins (`container`, `bytes`, `filename`, `mime`, `options`, `signal`, `warn`) and may implement the optional capabilities (`search`, `thumbnails`, `outline`, `setScale`, `rotate`, `goToPage`) — the viewer picks them up automatically. `createDomSearchProvider`, `createHighlighter`, `createVirtualTable` and `createTableSearchProvider` are exported so you can reuse the built-in machinery.
+Resolution order is per-call `renderers` → `registerRenderer()` → built-ins, for both detection rules and loaders. A custom renderer receives the same `RendererInput` as the built-ins (`container`, `bytes`, `filename`, `mime`, `options`, `signal`, `warn`) and may implement the optional capabilities (`search`, `thumbnails`, `outline`, `setScale`, `rotate`, `goToPage`) — the viewer picks them up automatically. A `SearchProvider` that only covers the page being shown can set `scope: 'page'`, and the viewer then repeats the search whenever the page changes; the default (`'document'`) is searched once. `createDomSearchProvider`, `createHighlighter`, `createVirtualTable` and `createTableSearchProvider` are exported so you can reuse the built-in machinery.
 
 When detection fails (`FormatDetectionError`), `fallback` renders the bytes anyway:
 
@@ -828,6 +829,28 @@ const type = detect({ bytes, filename, mime })
 (The older `normalizeSource(source, signal)` form still works.)
 
 ---
+
+## Spreadsheets
+
+`.xlsx`, `.xls`, `.ods` and the other [spreadsheet formats](#supported-formats) open as sheet tabs over a virtualized grid (only the rows near the viewport are in the DOM, so 100 000-row sheets stay fast). CSV/TSV files share the same grid, so selection and copy work there too.
+
+- **Formatting.** Cell **fill colours** are drawn, with the text colour switched to white or near-black so it stays readable on dark and light fills (theme colours and tints are resolved). Numbers and dates are right-aligned, text left-aligned, booleans and errors centred, as in Excel. Bold, italic, underline, font colours and *wrap text* are **not** shown: the spreadsheet engine ([SheetJS CE](https://github.com/SheetJS/sheetjs)) exposes only the fill per cell, and reading the rest would mean parsing every sheet's XML a second time.
+- **Hyperlinks.** `http:`, `https:` and `mailto:` links open in a new tab (`rel="noopener noreferrer"`). Links to another place in the workbook (`#Sheet2!B3`, `'My Sheet'!A1`) switch to that sheet and select the cell. Any other target (`javascript:`, `file:`, relative paths, unknown sheets) is shown as plain text, never as a link.
+- **Frozen panes.** Rows and columns frozen in Excel stay put while you scroll, under the column header and next to the left edge, with a divider after the last frozen one. They are read from the worksheet XML of `.xlsx`, `.xlsm`, `.xltx` and `.xltm` files (other formats show no frozen panes). Hidden rows and columns inside the frozen area stay hidden, and a frozen area that would cover more than half of the viewer is ignored. Style the divider with `--odv-fz-divider`.
+- **Selecting and copying.** Click a cell to select it, <kbd>Shift</kbd>+click or drag for a range, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>A</kbd> for everything. Copy (<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>C</kbd>) puts the selected cells on the clipboard as tab-separated text and as an HTML table, read from the data — rows scrolled out of view are included. Selected cells use `--odv-selection`; the active cell is outlined. The grid has `role="grid"` and `aria-selected` on selected cells.
+- **Searching.** Find searches **all visible sheets**; a match's `page` is its sheet number, and stepping to a match on another sheet switches to it. The search stops collecting at **10 000 matches** (`MAX_SEARCH_MATCHES`), so a one-letter query on a huge workbook stays responsive.
+
+| Keys (grid focused: click a cell or <kbd>Tab</kbd> to it) | Action |
+| --- | --- |
+| <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Move the active cell. The viewer does not change page. |
+| <kbd>Shift</kbd> + arrows | Extend the selection. |
+| <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + arrows | Jump to the first / last row or column. |
+| <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>A</kbd> | Select all cells. |
+| <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>C</kbd> | Copy the selection. |
+| <kbd>Enter</kbd> | Follow the link in the active cell. |
+| <kbd>Esc</kbd> | Clear the selection (with nothing selected the key goes to the viewer as usual). |
+
+Printing always prints every row of the sheet as a plain table, without selection or fills.
 
 ## Configuration & per-format tuning
 
