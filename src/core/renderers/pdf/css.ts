@@ -37,6 +37,12 @@ export const PDF_LAYER_CSS = `
   box-shadow:0 2px 10px rgb(255 255 0)}
 .annotationLayer .linkAnnotation.hasBorder:hover{background-color:rgb(255 255 0 / .2)}
 .annotationLayer .hasBorder{background-size:100% 100%}
+/* pdf.js lays the text and link layers out on the UNROTATED page (width/height from the raw page
+   size) and tags them data-main-rotation; these are the transforms pdf_viewer.css pairs with that,
+   so the layers turn with the rotated canvas. transform-origin is 0 0 (set above). */
+.textLayer[data-main-rotation="90"],.annotationLayer[data-main-rotation="90"]{transform:rotate(90deg) translateY(-100%)}
+.textLayer[data-main-rotation="180"],.annotationLayer[data-main-rotation="180"]{transform:rotate(180deg) translate(-100%,-100%)}
+.textLayer[data-main-rotation="270"],.annotationLayer[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
 `
 
 export function injectPdfLayerStyles(): void {
