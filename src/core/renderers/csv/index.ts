@@ -4,6 +4,7 @@ import { createVirtualTable, type TableSource } from '../../table/VirtualTable'
 import { createTableSearchProvider } from '../../table/search'
 import { tablePrintHtml } from '../../table/print'
 import { parseRows, sniffDelimiter } from './parser'
+import { rowsToTsv } from '../../text-extract'
 
 export { parseDelimited, parseRows, sniffDelimiter } from './parser'
 
@@ -51,6 +52,8 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
     type: 'csv',
     meta: { type: 'csv', pageCount: 1, truncated },
     search: createTableSearchProvider(source, table),
+    // The data (header row included), not the virtualized DOM window.
+    getText: async (page) => (page === undefined || page === 1 ? rowsToTsv([...(header ? [header] : []), ...body], colCount) : ''),
     getPrintHtml: () =>
       tablePrintHtml(source, {
         notice: truncated ? `Showing first ${truncated.rows.toLocaleString()} of ${truncated.total.toLocaleString()} rows` : undefined,

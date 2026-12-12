@@ -10,6 +10,8 @@ export type {
   Rotation,
   LoadOverrides,
   LoadProgress,
+  DocumentSelection,
+  SelectionRect,
 } from './viewer/types'
 export { downloadDocument, resolveDocumentUrl } from './viewer/download'
 export { printDocument } from './viewer/print'
@@ -64,4 +66,5 @@ export {
   type RenderTuning,
   type RenderResult,
   type RenderMeta,
+  type WatermarkOptions,
 } from './types'

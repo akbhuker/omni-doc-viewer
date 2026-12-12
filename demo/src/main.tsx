@@ -69,6 +69,7 @@ function App() {
   const [meta, setMeta] = useState<RenderMeta | null>(null)
   const [dragging, setDragging] = useState(false)
   const [dark, setDark] = useState(false)
+  const [watermarked, setWatermarked] = useState(false)
   const [thumbs, setThumbs] = useState(false)
   const [warnings, setWarnings] = useState<RenderWarning[]>([])
   const viewer = useRef<ViewerHandle>(null)
@@ -200,6 +201,14 @@ function App() {
               >
                 Dark <span className="state">[ {dark ? 'on' : 'off'} ]</span>
               </button>
+              <button
+                type="button"
+                className={`ch-toggle${watermarked ? ' is-on' : ''}`}
+                onClick={() => setWatermarked((v) => !v)}
+                title="Repeated text over every page (a visual deterrent; downloads are the original file)"
+              >
+                Watermark <span className="state">[ {watermarked ? 'on' : 'off'} ]</span>
+              </button>
             </div>
           </div>
 
@@ -265,6 +274,7 @@ function App() {
                 thumbnails={thumbs}
                 outline={thumbs}
                 theme={dark ? 'dark' : 'light'}
+                watermark={watermarked ? 'CONFIDENTIAL' : undefined}
                 onLoad={setMeta}
                 onWarning={(w) => setWarnings((ws) => [...ws, w])}
                 loading={(p) => (

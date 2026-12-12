@@ -11,7 +11,32 @@ import type {
   RenderTuning,
   RenderWarning,
   OutlineItem,
+  WatermarkOptions,
 } from '../types'
+
+/** One highlighted box of a selection, as fractions (0..1) of its page box. */
+export interface SelectionRect {
+  /** 1-based page (1 for page-less formats; the active sheet for spreadsheets). */
+  page: number
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * A text selection inside the document. `rects` are fractions of each page box
+ * (the unrotated page for natively rotated formats), so they do not change
+ * with zoom or scroll: apps can store them as citations or annotations.
+ */
+export interface DocumentSelection {
+  text: string
+  /** Page the selection starts on. */
+  page: number
+  rects: SelectionRect[]
+  /** A copy of the live DOM range (valid while the document stays rendered). */
+  range: Range
+}
 
 /** How the pages are laid out in the viewport. */
 export type ViewMode = 'continuous' | 'paged'
@@ -122,6 +147,18 @@ export interface ViewerOptions extends RenderTuning {
   onWarning?: (warning: RenderWarning) => void
   onPageChange?: (page: number, total: number) => void
   onProgress?: ProgressCallback
+  /**
+   * Called (debounced ~100 ms) when the user's text selection inside the
+   * document changes: the selection, or `null` once it collapses or leaves.
+   * Selections in the toolbar or search box are not reported.
+   */
+  onSelectionChange?: (selection: DocumentSelection | null) => void
+  /**
+   * Repeated, rotated text laid over every page (or the whole content of
+   * page-less formats); also printed. A visual deterrent only: downloads are
+   * the original file. Change it later with `setWatermark()`.
+   */
+  watermark?: string | WatermarkOptions
   /** Colour theme applied to `host` (see `RenderOptions.theme`). */
   theme?: 'light' | 'dark' | 'auto'
   styleNonce?: string
@@ -177,6 +214,17 @@ export interface ViewerController {
 
   print(): void
   download(filename?: string): void
+
+  /**
+   * Plain text of one page (sheet, for spreadsheets), or of the whole document
+   * (pages joined by a blank line). Works for pages that are not rendered or
+   * not shown. Resolves `''` before a document has loaded or for images/media.
+   */
+  getText(options?: { page?: number; signal?: AbortSignal }): Promise<string>
+  /** The current selection inside the document, or `null`. */
+  getSelection(): DocumentSelection | null
+  /** Change or remove (`undefined`) the watermark without reloading the document. */
+  setWatermark(watermark: string | WatermarkOptions | undefined): void
 
   /**
    * Handle ←/→, PageUp/PageDown, Home/End (without Ctrl/Cmd/Alt) and

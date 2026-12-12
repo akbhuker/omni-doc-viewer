@@ -251,6 +251,8 @@ export const render: Renderer = async ({ container, bytes, type: docType, filena
     type,
     meta: { type, pageCount: 1 },
     search: chunkedSearch(pre, body),
+    // From the data, not the DOM: the lines are what is displayed, without the line numbers.
+    getText: async (page) => (page === undefined || page === 1 ? lines.join('\n') : ''),
     destroy() {
       container.replaceChildren()
     },

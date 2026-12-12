@@ -3,7 +3,10 @@ import { type DocSource, type OutlineItem, type RenderResult, type SearchOptions
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from './constants'
 import { downloadDocument } from './download'
 import { printDocument } from './print'
+import { readSelection, trackSelection, type SelectionContext } from './selection'
 import { createStore } from './store'
+import { createWatermarkManager } from './watermark'
+import { domText, joinPages } from '../text-extract'
 import type {
   LoadOverrides,
   Rotation,
@@ -81,6 +84,8 @@ export function createViewer(options: ViewerOptions): ViewerController {
    * zooming feels instant and settles into a crisp re-raster.
    */
   let nativeZoom = 1
+  const watermark = createWatermarkManager(options.watermark)
+  let stopSelection: (() => void) | undefined
   let searchRun = 0
   let detachGestures: (() => void) | undefined
   /**
@@ -134,9 +139,12 @@ export function createViewer(options: ViewerOptions): ViewerController {
       rescaleTimer = undefined
       const target = state().zoom
       if (!result?.setScale || target === nativeZoom) return
+      // The page boxes change size as soon as the renderer starts: keep the watermark in step.
+      watermark.setScale(target)
       try {
         await result.setScale(+(baseScale() * target).toFixed(2))
       } catch {
+        watermark.setScale(nativeZoom)
         return
       }
       if (run !== rescaleRun || destroyed) return
@@ -225,6 +233,8 @@ export function createViewer(options: ViewerOptions): ViewerController {
     rescaleTimer = undefined
     rescaleRun++
     nativeZoom = 1
+    watermark.detach()
+    watermark.setScale(1)
     result?.destroy()
     result = null
     pages = []
@@ -291,6 +301,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
       }
       result = r
       pages = r.pages ?? []
+      watermark.attach(pages, host)
       store.set({
         status: 'loaded',
         type: r.meta.type,
@@ -619,6 +630,39 @@ export function createViewer(options: ViewerOptions): ViewerController {
     observePages()
   }
 
+  // --- Text & selection ----------------------------------------------------
+
+  /** DOM-based text for formats whose renderer has no `getText` (no layout needed, so hidden pages work). */
+  function domFallbackText(page: number | undefined): string {
+    const els = pages.length ? pages : [host]
+    if (page === undefined) return joinPages(els.map((el) => domText(el)))
+    const el = Number.isInteger(page) ? els[page - 1] : undefined
+    return el ? domText(el) : ''
+  }
+
+  async function getText(opts: { page?: number; signal?: AbortSignal } = {}): Promise<string> {
+    const { page, signal } = opts
+    const aborted = () => new DOMException('Aborted', 'AbortError')
+    if (signal?.aborted) throw aborted()
+    const r = result
+    if (!r) return ''
+    const text = r.getText ? await r.getText(page, signal) : domFallbackText(page)
+    if (signal?.aborted) throw aborted()
+    return text
+  }
+
+  const selectionContext: SelectionContext = {
+    host,
+    pages: () => pages,
+    currentPage: () => state().page,
+    rotation: () => (result?.rotate ? state().rotation : 0),
+  }
+  if (options.onSelectionChange && typeof document !== 'undefined') {
+    stopSelection = trackSelection(selectionContext, (s) => {
+      if (!destroyed) options.onSelectionChange?.(s)
+    })
+  }
+
   const controller: ViewerController = {
     host,
     getState: state,
@@ -671,6 +715,12 @@ export function createViewer(options: ViewerOptions): ViewerController {
         host,
         pages,
         printHtml: result?.getPrintHtml?.(),
+        watermark: watermark.resolved(),
+        renderPageImage: result?.renderPageImage && ((n, o) => result!.renderPageImage!(n, o)),
+        pageCount: state().pageCount,
+        baseScale: baseScale(),
+        signal: abort?.signal,
+        onWarning: options.onWarning,
       })
     },
     download(filename) {
@@ -681,6 +731,10 @@ export function createViewer(options: ViewerOptions): ViewerController {
         type: state().type,
       })
     },
+
+    getText,
+    getSelection: () => readSelection(selectionContext),
+    setWatermark: (w) => watermark.set(w),
 
     handleKeyDown(e) {
       if (e.ctrlKey || e.metaKey) {
@@ -712,7 +766,10 @@ export function createViewer(options: ViewerOptions): ViewerController {
       abort?.abort()
       abort = null
       detachGestures?.()
+      stopSelection?.()
+      stopSelection = undefined
       teardownResult()
+      watermark.destroy()
       host.style.removeProperty('zoom')
       host.style.removeProperty('--odv-page-max-width')
       store.set(initialViewerState(options))

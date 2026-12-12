@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createViewer, initialViewerState } from '../core/viewer/controller'
-import type { ViewerController, ViewerState, ViewMode } from '../core/viewer/types'
+import type { DocumentSelection, ViewerController, ViewerState, ViewMode } from '../core/viewer/types'
 import type {
   AnyDocType,
   DocSource,
@@ -10,6 +10,7 @@ import type {
   RenderMeta,
   RenderTuning,
   RenderWarning,
+  WatermarkOptions,
 } from '../core/types'
 
 export interface UseViewerInput extends RenderTuning {
@@ -27,6 +28,8 @@ export interface UseViewerInput extends RenderTuning {
   onWarning?: (warning: RenderWarning) => void
   onPageChange?: (page: number, total: number) => void
   onProgress?: (loaded: number, total?: number) => void
+  onSelectionChange?: (selection: DocumentSelection | null) => void
+  watermark?: string | WatermarkOptions
   theme?: 'light' | 'dark' | 'auto'
   initialZoom?: number | 'fit-width' | 'auto'
   gestures?: boolean
@@ -88,6 +91,8 @@ export function useViewer(input: UseViewerInput): {
         onWarning: (w) => latest.current.onWarning?.(w),
         onPageChange: (p, t) => latest.current.onPageChange?.(p, t),
         onProgress: (l, t) => latest.current.onProgress?.(l, t),
+        onSelectionChange: (s) => latest.current.onSelectionChange?.(s),
+        watermark: latest.current.watermark,
       })
       previous?.destroy()
       controllerRef.current = controller
@@ -103,6 +108,12 @@ export function useViewer(input: UseViewerInput): {
     // `key` stands in for pdf/pptx/docx (compared by value); callbacks are read via `latest`.
     // initialZoom/gestures are read when the controller is created.
   }, [hostRef, stageRef, source, type, key, pagination, initialViewMode, theme, initialZoom, gestures, latest])
+
+  // A watermark change repaints the overlays in place; it never reloads the document.
+  const watermarkKey = JSON.stringify(input.watermark ?? null)
+  useEffect(() => {
+    controllerRef.current?.setWatermark(latest.current.watermark)
+  }, [watermarkKey, latest])
 
   useEffect(
     () => () => {

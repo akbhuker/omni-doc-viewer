@@ -85,7 +85,8 @@ function chunkedSearch(root: HTMLElement): SearchProvider {
  */
 export const render: Renderer = async ({ container, bytes }) => {
   ensureStyles('odv-text-styles', TEXT_CSS)
-  const lines = decodeText(bytes).replace(/\r\n?/g, '\n').split('\n')
+  const source = decodeText(bytes).replace(/\r\n?/g, '\n')
+  const lines = source.split('\n')
   // Like a <pre>, a final newline does not add an empty line.
   if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
 
@@ -106,6 +107,8 @@ export const render: Renderer = async ({ container, bytes }) => {
     type: 'text',
     meta: { type: 'text' },
     search: chunkedSearch(root),
+    // The decoded source (CRLF normalized), not the DOM.
+    getText: async (page) => (page === undefined || page === 1 ? source : ''),
     destroy() {
       container.replaceChildren()
     },

@@ -36,6 +36,7 @@ export const render: Renderer = async ({ container, bytes, type: docType, filena
   return {
     type: isVideo ? 'video' : 'audio',
     meta: { type: isVideo ? 'video' : 'audio', pageCount: 1 },
+    getText: async () => '',
     destroy() {
       try {
         ;(el as HTMLMediaElement).pause?.()

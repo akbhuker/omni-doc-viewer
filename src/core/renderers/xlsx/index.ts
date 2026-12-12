@@ -3,6 +3,7 @@ import { createVirtualTable, type TableSource, type VirtualTable } from '../../t
 import { createTableSearchProvider } from '../../table/search'
 import { tablePrintHtml } from '../../table/print'
 import { assertOdsSize } from './ods'
+import { joinPages, rowsToTsv } from '../../text-extract'
 
 export const DEFAULT_MAX_ROWS = 200_000
 
@@ -354,10 +355,33 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
     clear: () => activeSearch?.clear(),
   }
 
+  /** One sheet as TSV, from the data (not the virtualized DOM), honouring hidden rows/columns. */
+  async function sheetText(index: number, signal?: AbortSignal): Promise<string> {
+    const sheet = sheets[index]
+    if (!sheet) return ''
+    const source = index === active && activeSource ? activeSource : sheetSource(XLSX, sheet.ws, maxRows, showHidden).source
+    const CHUNK = 2000
+    const parts: string[] = []
+    for (let start = 0; start < source.rowCount; start += CHUNK) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      parts.push(rowsToTsv(source.getRows(start, Math.min(source.rowCount, start + CHUNK)), source.colCount))
+      // Let the page breathe between chunks of a big sheet.
+      if (start + CHUNK < source.rowCount) await new Promise((r) => setTimeout(r))
+    }
+    return parts.join('\n')
+  }
+
   return {
     type: 'xlsx',
     meta: { type: 'xlsx', pageCount: sheets.length, truncated },
     search,
+    // A page is a sheet; the whole workbook lists each sheet under its name.
+    async getText(page, signal) {
+      if (page !== undefined) return sheetText(page - 1, signal)
+      const parts: string[] = []
+      for (let i = 0; i < sheets.length; i++) parts.push(`${sheets[i]!.name}\n${await sheetText(i, signal)}`)
+      return joinPages(parts)
+    },
     goToPage: (n) => showSheet(n - 1),
     getPrintHtml: () => (activeSource ? tablePrintHtml(activeSource, { notice: activeCut ? noticeText(activeCut) : undefined }) : ''),
     destroy() {

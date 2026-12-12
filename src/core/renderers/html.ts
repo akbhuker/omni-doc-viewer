@@ -1,6 +1,7 @@
 import { type Renderer } from '../types'
 import { decodeText } from './text'
 import { loadSanitizer } from '../sanitize'
+import { domText } from '../text-extract'
 
 /**
  * HTML files are shown in a fully sandboxed iframe (no scripts, no
@@ -37,6 +38,11 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   return {
     type: 'html',
     meta: { type: 'html', pageCount: 1 },
+    // The iframe is opaque (sandboxed), so read the same markup it shows through an inert parser.
+    getText: async (page) =>
+      page === undefined || page === 1
+        ? domText(new DOMParser().parseFromString(html, 'text/html').body ?? document.createElement('div'))
+        : '',
     destroy() {
       container.replaceChildren()
     },

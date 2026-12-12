@@ -13,7 +13,14 @@ import {
   type ReactNode,
 } from 'react'
 import { initialViewerState } from '../core/viewer/controller'
-import type { LoadProgress, ViewerController, ViewerState, ViewMode } from '../core/viewer/types'
+import type {
+  DocumentSelection,
+  LoadProgress,
+  SelectionRect,
+  ViewerController,
+  ViewerState,
+  ViewMode,
+} from '../core/viewer/types'
 import {
   type AnyDocType,
   type DocSource,
@@ -23,6 +30,7 @@ import {
   type RenderMeta,
   type RenderTuning,
   type RenderWarning,
+  type WatermarkOptions,
 } from '../core/types'
 import { setStyleNonce } from '../core/styles'
 import { DEFAULT_LABELS, type DocViewerLabels } from './labels'
@@ -34,7 +42,7 @@ import { Toolbar, type ToolbarItem } from './Toolbar'
 import { useViewerStyles } from './styles'
 import { useViewer } from './useViewer'
 
-export type { ViewMode, LoadProgress, ViewerState, ToolbarItem, DocViewerLabels }
+export type { ViewMode, LoadProgress, ViewerState, ToolbarItem, DocViewerLabels, DocumentSelection, SelectionRect }
 
 /** What a custom `renderToolbar` receives. */
 export interface ToolbarRenderContext {
@@ -105,6 +113,19 @@ export interface DocViewerProps extends RenderTuning {
   /** Notified whenever the current page changes (1-based). */
   onPageChange?: (page: number, total: number) => void
   /**
+   * Repeated, rotated text over every page (or the whole content of page-less
+   * formats), also printed. A visual deterrent only: downloads are the
+   * original file. Changing it repaints in place; it never reloads.
+   */
+  watermark?: string | WatermarkOptions
+  /**
+   * Called (debounced ~100 ms) when the user's text selection inside the
+   * document changes: the selection (text, page, page-relative rects, DOM
+   * range) or `null` once it collapses or leaves. Selections in the toolbar
+   * or search box are not reported.
+   */
+  onSelectionChange?: (selection: DocumentSelection | null) => void
+  /**
    * Colour theme: `'light'`, `'dark'`, or `'auto'` (follows the OS). Sets
    * `data-odv-theme` on the root; override any `--odv-*` token in CSS.
    */
@@ -166,6 +187,8 @@ export interface ViewerHandle
     | 'download'
     | 'getOutline'
     | 'goToOutlineItem'
+    | 'getText'
+    | 'getSelection'
     | 'getState'
     | 'subscribe'
   > {
@@ -211,6 +234,8 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     height = '80vh',
     toolbar,
     onPageChange,
+    onSelectionChange,
+    watermark,
     theme,
     styleNonce,
     labels,
@@ -267,7 +292,9 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     onError,
     onWarning,
     onPageChange,
+    onSelectionChange,
     onProgress,
+    watermark,
     pdf: pdfWithPrompt,
     pptx,
     docx,
@@ -309,6 +336,8 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
         download: (name) => c()?.download(name),
         getOutline: () => c()?.getOutline() ?? Promise.resolve([]),
         goToOutlineItem: (item) => c()?.goToOutlineItem(item) ?? Promise.resolve(),
+        getText: (o) => c()?.getText(o) ?? Promise.resolve(''),
+        getSelection: () => c()?.getSelection() ?? null,
         getState: () => c()?.getState() ?? idle(),
         subscribe: (l) => c()?.subscribe(l) ?? (() => {}),
         toggleFullscreen: async () => {
