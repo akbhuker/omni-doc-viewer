@@ -25,6 +25,7 @@ export {
   type CsvTuning,
   type XlsxTuning,
   type HtmlTuning,
+  type CodeTuning,
   type AnyDocType,
   type RendererLoader,
   type RendererRegistration,

@@ -75,6 +75,8 @@ omni-doc-viewer/
 │  │     ├─ xlsx.ts            #     SheetJS (@e965/xlsx)
 │  │     ├─ pptx/              #     pptx-preview + our EMF/WMF + placeholder fixes
 │  │     ├─ image.ts, text.ts, markdown.ts, csv.ts
+│  │     ├─ code.ts            #     source code / JSON: chunked rows + line numbers
+│  │     └─ code-highlight.ts  #     highlight.js (lazy, one grammar), shared with Markdown fences
 │  └─ react/                   # React wrapper ("omni-doc-viewer/react")
 │     ├─ DocViewer.tsx         #   <DocViewer> component
 │     ├─ Toolbar.tsx           #   pagination toolbar
@@ -186,7 +188,7 @@ Pick the right test project:
 |---|---|---|---|
 | `unit` | Node | pure functions: detection, parsers, string/byte helpers | `test/unit/*.test.ts` |
 | `dom` | happy-dom | renderers that only need a DOM, React components, download/print | `test/dom/*.test.{ts,tsx}` |
-| `browser` | headless Chromium | anything that needs a real engine: pdf.js, docx-preview, SheetJS, pptx-preview, canvas | `test/browser/*.test.ts` |
+| `browser` | headless Chromium | anything that needs a real engine: pdf.js, docx-preview, SheetJS, pptx-preview, canvas; also real layout, `content-visibility`, DOMPurify and timing (code/text views, Markdown fences) | `test/browser/*.test.ts` |
 
 Tips:
 

@@ -96,6 +96,17 @@ export interface RenderTuning {
   csv?: CsvTuning
   xlsx?: XlsxTuning
   html?: HtmlTuning
+  code?: CodeTuning
+}
+
+/** Source code / JSON / Markdown code-fence options. */
+export interface CodeTuning {
+  /** Syntax highlighting (highlight.js, loaded lazily). Default `true`. */
+  highlight?: boolean
+  /** Force a language (file extension or highlight.js name, e.g. `'python'`) instead of using the file name. */
+  language?: string
+  /** Skip highlighting above this many characters (it also skips files with very long lines). Default `300000`. */
+  maxHighlightLength?: number
 }
 
 /** HTML document options. */

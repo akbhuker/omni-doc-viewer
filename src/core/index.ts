@@ -50,6 +50,7 @@ export {
   type RendererLoader,
   type RendererRegistration,
   type HtmlTuning,
+  type CodeTuning,
   type Base64Source,
   type FetchOptions,
   type ProgressCallback,

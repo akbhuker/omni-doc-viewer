@@ -59,7 +59,7 @@ describe('json', () => {
     expect(r.type).toBe('json')
     const pre = container.querySelector('pre.odv-code')!
     expect(pre.textContent).toContain('"a": 1')
-    expect(container.querySelectorAll('.odv-code-line').length).toBeGreaterThan(3)
+    expect(container.querySelector('.odv-code-ln')!.textContent!.split('\n').length).toBeGreaterThan(3)
     r.destroy()
   })
 
@@ -78,9 +78,8 @@ describe('code', () => {
     expect(r.type).toBe('code')
     const pre = container.querySelector('pre.odv-code')!
     expect(pre.getAttribute('data-language')).toBe('ts')
-    const lines = container.querySelectorAll('.odv-code-line')
-    expect(lines).toHaveLength(2)
-    expect(lines[1]!.querySelector('.odv-code-ln')?.textContent).toBe('2')
+    expect(container.querySelector('.odv-code-ln')?.textContent).toBe('1\n2')
+    expect(container.querySelector('.odv-code-text')?.textContent).toBe('const a = 1\nconst b = 2')
     expect(r.search).toBeDefined()
     r.destroy()
   })

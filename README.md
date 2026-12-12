@@ -97,6 +97,8 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Document outline** — a table-of-contents sidebar from PDF bookmarks (nested, with named destinations and links), Word and Markdown headings, and PowerPoint slide titles ([details](#outline-sidebar)).
 - **Real images in PowerPoint** — EMF/WMF metafiles are rasterized to PNG, layout-inherited picture placeholders are positioned correctly (cases most viewers drop), and slide media is served as object URLs (no base64 inflation on the heap). Decks with broken `[Content_Types]`/relationship structures are repaired before rendering instead of silently showing 0 slides.
 - **Safe Markdown** — rendered HTML is sanitized with DOMPurify (no XSS from untrusted files).
+- **Syntax highlighting** — source code, JSON and Markdown code fences are coloured with [highlight.js](https://highlightjs.org/) (one small grammar per language, loaded on demand, themeable and dark-mode aware). Huge files switch it off automatically and stay instant.
+- **Big code and log files stay smooth** — code, JSON and plain text are laid out in chunks that the browser skips until they scroll into view, so a 100 000-line file or a 10 MB log opens in a fraction of a second, with line numbers, copy, search and print intact.
 - **Per-format lazy loading** — a consumer who only shows PDFs never ships the Excel/PowerPoint/Markdown code.
 - **Framework-agnostic core + optional React wrapper** — use it anywhere, or drop in `<DocViewer />`.
 - **First-class TypeScript** — full types, no `@types` package needed.
@@ -113,11 +115,11 @@ Most "free" document viewers force a bad trade-off. They either:
 | **Excel / OpenDocument** | `.xlsx` `.xls` `.xlsm` `.xlsb` `.xltx` `.xltm` `.ods` `.fods` | [SheetJS CE 0.20](https://github.com/SheetJS/sheetjs) via [`@e965/xlsx`](https://www.npmjs.com/package/@e965/xlsx) | sheet tabs + virtualized table (column letters, merged cells, column widths, number formats; hidden sheets, rows and columns hidden). Only the cell data is read: **macros in `.xlsm`/`.xlsb`/`.xltm` are never executed**. |
 | **PowerPoint** | `.pptx` | [pptx-preview](https://www.npmjs.com/package/pptx-preview) + [emf-converter](https://www.npmjs.com/package/emf-converter) | HTML/CSS slides (EMF/WMF rasterized) |
 | **Image** | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.svg` `.bmp` `.avif` `.ico` | native | `<img>` |
-| **Markdown** | `.md` `.markdown` `.mdown` `.mkd` | [marked](https://github.com/markedjs/marked) + [DOMPurify](https://github.com/cure53/DOMPurify) | sanitized HTML |
+| **Markdown** | `.md` `.markdown` `.mdown` `.mkd` | [marked](https://github.com/markedjs/marked) + [DOMPurify](https://github.com/cure53/DOMPurify) (+ [highlight.js](https://highlightjs.org/) for code fences) | sanitized HTML, fenced code highlighted |
 | **CSV / TSV** | `.csv` `.tsv` | built-in (RFC 4180) | virtualized table (sticky header, only visible rows in the DOM), delimiter auto-detected (`,` `\t` `;` `\|`) |
-| **Text** | `.txt` `.log`, or any text (UTF-8, UTF-16 or Windows-1252) | built-in | `<pre>` (wrapped) |
-| **Code** | `.js` `.ts` `.py` `.java` `.go` `.rs` `.css` `.xml` `.yaml` `.sql` `.sh` … | built-in | monospace with line numbers (`data-language` for your own highlighting) |
-| **JSON** | `.json` `.jsonl` `.geojson` | built-in | pretty-printed with line numbers |
+| **Text** | `.txt` `.log`, or any text (UTF-8, UTF-16 or Windows-1252) | built-in | wrapped `<pre>` blocks, only the visible ones laid out (10 MB logs open instantly) |
+| **Code** | `.js` `.ts` `.py` `.java` `.go` `.rs` `.css` `.xml` `.yaml` `.sql` `.sh` … | built-in + [highlight.js](https://highlightjs.org/) | monospace with line numbers and syntax highlighting (`data-language` is set too) |
+| **JSON** | `.json` `.jsonl` `.geojson` | built-in + [highlight.js](https://highlightjs.org/) | pretty-printed with line numbers and highlighting |
 | **HTML** | `.html` `.htm` | built-in + [DOMPurify](https://github.com/cure53/DOMPurify) | sanitized, in a fully sandboxed `<iframe>` |
 | **Video** | `.mp4` `.webm` `.mov` `.m4v` `.ogv` | native | `<video controls>` |
 | **Audio** | `.mp3` `.wav` `.ogg` `.m4a` `.aac` `.flac` | native | `<audio controls>` |
@@ -316,6 +318,7 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `csv` | `{ delimiter?, maxRows? }` | auto / 200 000 | Force a delimiter; cap the rows kept in memory ([details](#configuration--per-format-tuning)). |
 | `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows? }` | false / false / 200 000 | Show hidden sheets; show hidden rows and columns; cap the rows parsed per sheet. |
 | `html` | `{ sanitize?, height? }` | true / 80vh | HTML sanitization & iframe height. |
+| `code` | `{ highlight?, language?, maxHighlightLength? }` | true / by file name / 300 000 | Syntax highlighting for code, JSON and Markdown fences ([details](#configuration--per-format-tuning)). |
 | `renderers` | `Record<string, loader \| registration>` | — | Custom / overriding renderers ([details](#custom-renderers-and-fallbacks)). |
 | `fallback` | `AnyDocType \| loader` | — | What to render when detection fails. |
 | `className` | `string` | — | Applied to the root element. |
@@ -499,7 +502,7 @@ The viewer is styled entirely through `--odv-*` custom properties (toolbar, stag
 .my-viewer { --odv-page-filter: invert(0.9) hue-rotate(180deg); }
 ```
 
-Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, `--odv-toolbar-bg`, `--odv-toolbar-fg`, `--odv-toolbar-hover`, `--odv-toolbar-active`, `--odv-input-bg`, `--odv-input-border`, `--odv-accent`, `--odv-accent-ring`, `--odv-page-bg`, `--odv-page-shadow`, `--odv-page-filter`, `--odv-highlight`, `--odv-highlight-active`, `--odv-selection`, `--odv-surface`, `--odv-surface-alt`, `--odv-error`. When no `theme` is passed nothing is tagged and the light defaults apply — existing integrations look exactly as before.
+Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, `--odv-toolbar-bg`, `--odv-toolbar-fg`, `--odv-toolbar-hover`, `--odv-toolbar-active`, `--odv-input-bg`, `--odv-input-border`, `--odv-accent`, `--odv-accent-ring`, `--odv-page-bg`, `--odv-page-shadow`, `--odv-page-filter`, `--odv-highlight`, `--odv-highlight-active`, `--odv-selection`, `--odv-surface`, `--odv-surface-alt`, `--odv-error`, and the syntax colours `--odv-code-comment`, `--odv-code-keyword`, `--odv-code-string`, `--odv-code-number`, `--odv-code-title`, `--odv-code-attr`, `--odv-code-builtin`, `--odv-code-addition`, `--odv-code-deletion`. When no `theme` is passed nothing is tagged and the light defaults apply — existing integrations look exactly as before.
 
 **Content Security Policy.** Stylesheets are injected through constructable stylesheets (`adoptedStyleSheets`), which CSP `style-src` doesn't restrict; where that API is missing they fall back to `<style>` elements carrying your nonce: `<DocViewer styleNonce={nonce} />` or `renderDocument({ styleNonce })` / `setStyleNonce(nonce)`. Inline styles are set through the CSSOM (`element.style.x = …`), which is likewise CSP-clean. The pdf.js worker needs `worker-src` to allow its URL (or `blob:` when a CDN fallback is used).
 
@@ -572,6 +575,7 @@ function renderDocument(options: RenderOptions): Promise<RenderResult>
 | `csv` | `{ delimiter?, maxRows? }` | Delimiter override; row cap (default 200 000). |
 | `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows? }` | Hidden sheets; hidden rows/columns; per-sheet row cap. |
 | `html` | `{ sanitize?, height? }` | HTML sanitization & iframe height. |
+| `code` | `{ highlight?, language?, maxHighlightLength? }` | Syntax highlighting for code, JSON and Markdown fences. |
 | `renderers` | `Record<string, loader \| registration>` | Custom / overriding renderers. |
 | `fallback` | `AnyDocType \| loader` | Render undetectable input with this type/loader. |
 
@@ -743,7 +747,7 @@ const type = detect({ bytes, filename, mime })
 
 ## Configuration & per-format tuning
 
-Pass `pdf`, `pptx` and/or `docx` to either `renderDocument` or `<DocViewer />`.
+Pass `pdf`, `pptx`, `docx`, `csv`, `xlsx`, `html` and/or `code` to either `renderDocument` or `<DocViewer />`.
 
 ```ts
 interface RenderTuning {
@@ -791,6 +795,11 @@ interface RenderTuning {
     sanitize?: boolean         // DOMPurify before display (the iframe is sandboxed regardless). Default true
     height?: string            // iframe height. Default '80vh'
   }
+  code?: {
+    highlight?: boolean         // syntax highlighting (code, JSON, Markdown fences). Default true
+    language?: string           // force a language, e.g. 'python' or 'ts', instead of using the file name
+    maxHighlightLength?: number // skip highlighting above this many characters. Default 300000
+  }
 }
 ```
 
@@ -808,7 +817,12 @@ interface RenderTuning {
 | `docx.ignoreLastRenderedPageBreak` | `true` | Set `false` for documents saved by MS Word to get pagination that matches Word's. |
 | `docx.renderComments` / `docx.renderChanges` | `false` | Show review comments / tracked changes. |
 | `xlsx.showHiddenCells` | `false` | Show rows and columns hidden in the workbook. When some are hidden, an `xlsx/hidden-cells` warning says how many. They are only hidden from view: the original file, including its download, still contains them. |
+| `code.highlight` | `true` | Set `false` to show code, JSON and Markdown fences as plain monospace text (nothing from highlight.js is downloaded). |
+| `code.language` | from the file name | Force a language for a file without a useful extension (`'python'`, `'ts'`, `'dockerfile'`, …). Unknown names stay plain: the language is never guessed. Does not affect Markdown fences, which use their own ```` ```lang ```` tag. |
+| `code.maxHighlightLength` | `300000` | Highlighting runs on the main thread (about 0.3–0.4 s for 300 000 characters in Chrome), so larger files, and files with a line over 1000 characters (minified bundles), are shown plain. For Markdown the budget is shared by all fences in the document. Raise it if you accept a longer pause. |
 | `csv.maxRows` / `xlsx.maxRows` | `200000` | Lower for memory-constrained devices. When the cap cuts data, `meta.truncated = { rows, total }` is set, a notice is shown and a `csv/truncated` / `xlsx/truncated` warning is emitted. |
+
+> **Code view markup.** Rows are no longer one element per line: the view is `pre.odv-code` > `.odv-code-body` > `.odv-code-chunk` (250 lines each, skipped by the browser until visible), each holding `.odv-code-ln` (the line numbers, one text node, not selectable) and `code.odv-code-text` (the code, with `.odv-tk-*` token spans). The old `.odv-code-line` rows are gone, so update any CSS that targeted them. Plain text uses `div.odv-text` > `pre.odv-text-chunk` (1 000 lines each) in the same way.
 
 ```tsx
 <DocViewer source={file} pdf={{ scale: 2, textLayer: true }} />
@@ -940,6 +954,7 @@ Warning codes currently emitted:
 | `csv/truncated` | The row cap (`csv.maxRows`) cut the data; `details = { rows, total }`. |
 | `xlsx/truncated` | A sheet exceeded `xlsx.maxRows`; `details = { sheet, rows, total }`. |
 | `xlsx/hidden-cells` | A sheet has hidden rows or columns that aren't shown (see `xlsx.showHiddenCells`); `details = { sheet, rows, cols }`. |
+| `code/highlight-failed` | The syntax highlighter (or the grammar for this language) couldn't be loaded, e.g. offline or blocked by a CSP; the code is shown as plain text. |
 | `html/unsanitized` | DOMPurify couldn't run or didn't work in this environment; only the iframe sandbox protects the page. |
 
 In React:
@@ -1071,6 +1086,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
   - `emf-converter` — only when a PPTX actually contains an EMF/WMF metafile.
   - `marked` + `dompurify` — only when a Markdown file is opened.
   - `jszip` — only for PPTX media extraction.
+  - `highlight.js` — only when a code, JSON or Markdown file with code fences is opened and highlighting is on: the core (about 22 KB gzipped before your bundler minifies it) plus one grammar of 1–6 KB gzipped (JavaScript/TypeScript also load the small XML grammar for JSX). Languages are never auto-detected, so no other grammar is fetched. Set `code={{ highlight: false }}` to skip it entirely.
 
 `"sideEffects": false` lets bundlers tree-shake unused exports.
 
@@ -1079,7 +1095,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
 ## Security
 
 - **Everything is client-side.** Files are never uploaded; nothing leaves the browser.
-- **Markdown and HTML are sanitized.** Untrusted Markdown can contain raw HTML; the generated HTML is run through **DOMPurify** before it touches the DOM, stripping `<script>`, inline event handlers (`onerror`, …), `javascript:`/`vbscript:` URLs and `<iframe>`s. HTML files are sanitized the same way **and** displayed inside an `<iframe sandbox>` with every permission off, so nothing in them can run, navigate, or reach your page.
+- **Markdown and HTML are sanitized.** Untrusted Markdown can contain raw HTML; the generated HTML is run through **DOMPurify** before it touches the DOM, stripping `<script>`, inline event handlers (`onerror`, …), `javascript:`/`vbscript:` URLs and `<iframe>`s. Syntax highlighting never uses `innerHTML`: highlighted code is rebuilt from `createElement`/text nodes and only used when its text equals the source. HTML files are sanitized the same way **and** displayed inside an `<iframe sandbox>` with every permission off, so nothing in them can run, navigate, or reach your page.
 - **No `eval`, no remote code.** Rendering engines parse bytes; they don't execute document scripts.
 - **Undecodable/missing images fail closed** — e.g. a PPTX metafile that can't be rasterized is hidden rather than rendered as a broken element.
 - **Runtime dependencies are kept advisory-free.** CI fails on any High/Critical advisory in the production dependency tree (`pnpm audit --prod`). Spreadsheets use SheetJS CE 0.20.x via `@e965/xlsx` (an unmodified republish of the official release, which is no longer pushed to npm) — it contains the prototype-pollution and ReDoS fixes that the npm `xlsx@0.18.5` package lacks.
