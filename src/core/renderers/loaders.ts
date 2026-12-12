@@ -19,4 +19,7 @@ export const BUILTIN_LOADERS: Record<DocType, RendererLoader> = {
   html: () => import('./html'),
   json: () => import('./code'),
   code: () => import('./code'),
+  tiff: () => import('./tiff'),
+  epub: () => import('./epub'),
+  rtf: () => import('./rtf'),
 }

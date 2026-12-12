@@ -96,7 +96,8 @@
     "jszip": "^3.10.1",
     "marked": "^18.0.11",
     "pdfjs-dist": "^6.3.289",
-    "pptx-preview": "^1.0.7"
+    "pptx-preview": "^1.0.7",
+    "utif2": "^4.1.0"
   },
   "peerDependencies": {
     "react": ">=17",

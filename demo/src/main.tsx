@@ -13,6 +13,9 @@ const SAMPLES: Array<{ label: string; url: string; type?: DocType }> = [
   { label: 'Excel', url: `${base}samples/sample.xlsx` },
   { label: 'PowerPoint', url: `${base}samples/sample.pptx` },
   { label: 'Image', url: `${base}samples/sample.svg` },
+  { label: 'TIFF', url: `${base}samples/sample.tiff` },
+  { label: 'EPUB', url: `${base}samples/sample.epub` },
+  { label: 'RTF', url: `${base}samples/sample.rtf` },
   { label: 'Markdown', url: `${base}samples/sample.md` },
   { label: 'CSV', url: `${base}samples/sample.csv` },
   { label: 'JSON', url: `${base}samples/sample.json` },
@@ -245,7 +248,7 @@ function App() {
                 <span className="s-name">Upload</span>
                 <input
                   type="file"
-                  accept=".pdf,.docx,.xlsx,.pptx,.xls,.xlsm,.xlsb,.xltx,.xltm,.ods,.fods,.png,.jpg,.jpeg,.gif,.webp,.svg,.bmp,.avif,.txt,.md,.markdown,.csv,.tsv,.log,.json,.html,.htm,.js,.ts,.tsx,.py,.xml,.yaml,.yml,.css,.sql,.sh,.mp4,.webm,.mp3,.wav,.ogg,.m4a"
+                  accept=".pdf,.docx,.xlsx,.pptx,.xls,.xlsm,.xlsb,.xltx,.xltm,.ods,.fods,.png,.jpg,.jpeg,.gif,.webp,.svg,.bmp,.avif,.tif,.tiff,.epub,.rtf,.txt,.md,.markdown,.csv,.tsv,.log,.json,.html,.htm,.js,.ts,.tsx,.py,.xml,.yaml,.yml,.css,.sql,.sh,.mp4,.webm,.mp3,.wav,.ogg,.m4a"
                   onChange={(e) => {
                     const f = e.target.files?.[0]
                     if (f) pick(f, null)

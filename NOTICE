@@ -27,6 +27,11 @@ it wraps these engines behind a unified API and does not modify them.
     https://github.com/cure53/DOMPurify
 - highlight.js — BSD 3-Clause License
     https://github.com/highlightjs/highlight.js
+- utif2 (UTIF.js, a fast TIFF decoder, used for the TIFF renderer) — MIT License
+    https://github.com/photopea/UTIF.js
+- pako (a dependency of utif2: zlib port used to inflate Deflate-compressed
+  TIFF data) — MIT License and zlib License
+    https://github.com/nodeca/pako
 
 Full license texts are available in each package's distribution under
 node_modules/<package>/.

@@ -76,6 +76,9 @@ omni-doc-viewer/
 │  │     ├─ xlsx/              #     SheetJS (@e965/xlsx): sheets and tabs (index.ts), cell fills (style.ts),
 │  │     │                     #     frozen panes (frozen.ts), hyperlinks (links.ts), all-sheet search (search.ts)
 │  │     ├─ pptx/              #     pptx-preview + our EMF/WMF + placeholder fixes
+│  │     ├─ tiff.ts            #     utif2 — lazily decoded canvas per page (+ our own IFD reader)
+│  │     ├─ epub.ts            #     JSZip + DOMPurify, no network, one page per chapter
+│  │     ├─ rtf/               #     built-in RTF parser + DOM builder
 │  │     ├─ image.ts, text.ts, markdown.ts, csv.ts
 │  │     ├─ code.ts            #     source code / JSON: chunked rows + line numbers
 │  │     └─ code-highlight.ts  #     highlight.js (lazy, one grammar), shared with Markdown fences

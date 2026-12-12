@@ -542,3 +542,194 @@ export async function makeDeck4x3() {
   const raw = await pptx.write({ outputType: 'nodebuffer' })
   return sanitizePptx(raw)
 }
+
+// ---------------------------------------------------------------------------
+// TIFF — a small multi-page file written by hand (classic TIFF, little endian,
+// one Deflate-compressed strip per page): an RGB gradient, a checkerboard, and
+// a fax-style bilevel page (204 x 98 dpi, so its pixels are not square: the
+// ring on it only looks round once the viewer corrects the aspect).
+// ---------------------------------------------------------------------------
+export async function makeTiff() {
+  const { deflateSync } = await import('node:zlib')
+
+  const rgbGradient = (w, h) => {
+    const px = Buffer.alloc(w * h * 3)
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) px.set([Math.round((255 * (x >> 4)) / ((w - 1) >> 4)), Math.round((255 * (y >> 4)) / ((h - 1) >> 4)), 160], (y * w + x) * 3) // 16 px bands: tiny once deflated
+    return px
+  }
+  const checkerboard = (w, h) => {
+    const px = Buffer.alloc(w * h * 3)
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const dark = ((x >> 4) + (y >> 4)) & 1
+        px.set(dark ? [34, 87, 214] : [240, 244, 252], (y * w + x) * 3)
+      }
+    return px
+  }
+  // 1 bit per pixel, WhiteIsZero (bit 1 = black): an elliptical ring that is a circle at 204 x 98 dpi.
+  const faxRing = (w, h) => {
+    const rowBytes = Math.ceil(w / 8)
+    const px = Buffer.alloc(rowBytes * h)
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const dx = (x - w / 2) / (w * 0.45)
+        const dy = (y - h / 2) / (h * 0.45)
+        const r = Math.hypot(dx, dy)
+        if ((r > 0.82 && r < 1) || (Math.abs(x - w / 2) < 3 && r < 1)) px[y * rowBytes + (x >> 3)] |= 0x80 >> (x & 7)
+      }
+    return px
+  }
+
+  const pages = [
+    { w: 640, h: 440, spp: 3, bps: 8, photo: 2, data: rgbGradient(640, 440) },
+    { w: 640, h: 440, spp: 3, bps: 8, photo: 2, data: checkerboard(640, 440) },
+    { w: 816, h: 392, spp: 1, bps: 1, photo: 0, data: faxRing(816, 392), res: [204, 98] },
+  ]
+
+  const parts = [Buffer.alloc(8)]
+  parts[0].write('II', 0, 'latin1')
+  parts[0].writeUInt16LE(42, 2)
+  let pos = 8
+  const push = (buf) => {
+    const at = pos
+    parts.push(buf)
+    pos += buf.length
+    if (pos & 1) {
+      parts.push(Buffer.alloc(1))
+      pos += 1
+    }
+    return at
+  }
+  const ifdOffsets = []
+  const nextPointerAt = []
+  for (const p of pages) {
+    const strip = deflateSync(p.data)
+    const stripAt = push(strip)
+    const entries = [
+      [256, 4, [p.w]], [257, 4, [p.h]], [258, 3, new Array(p.spp).fill(p.bps)], [259, 3, [8]], [262, 3, [p.photo]],
+      [273, 4, [stripAt]], [277, 3, [p.spp]], [278, 4, [p.h]], [279, 4, [strip.length]],
+    ]
+    if (p.res) entries.push([282, 5, [p.res[0], 1]], [283, 5, [p.res[1], 1]], [296, 3, [2]])
+    entries.sort((a, b) => a[0] - b[0])
+    const sizeOf = { 3: 2, 4: 4, 5: 4 }
+    const count = (e) => (e[1] === 5 ? e[2].length / 2 : e[2].length)
+    const bytesOf = (e) => (e[1] === 5 ? 8 * count(e) : sizeOf[e[1]] * count(e))
+    const extraLen = entries.reduce((n, e) => n + (bytesOf(e) > 4 ? bytesOf(e) + (bytesOf(e) & 1) : 0), 0)
+    const ifdAt = pos
+    const buf = Buffer.alloc(2 + entries.length * 12 + 4 + extraLen)
+    buf.writeUInt16LE(entries.length, 0)
+    let extraAt = 2 + entries.length * 12 + 4
+    entries.forEach((e, i) => {
+      const o = 2 + i * 12
+      buf.writeUInt16LE(e[0], o)
+      buf.writeUInt16LE(e[1], o + 2)
+      buf.writeUInt32LE(count(e), o + 4)
+      const write = (at) => {
+        let q = at
+        for (const v of e[2]) {
+          if (e[1] === 3) { buf.writeUInt16LE(v, q); q += 2 } else { buf.writeUInt32LE(v, q); q += 4 }
+        }
+      }
+      if (bytesOf(e) <= 4) write(o + 8)
+      else {
+        buf.writeUInt32LE(ifdAt + extraAt, o + 8)
+        write(extraAt)
+        extraAt += bytesOf(e) + (bytesOf(e) & 1)
+      }
+    })
+    ifdOffsets.push(ifdAt)
+    nextPointerAt.push(ifdAt + 2 + entries.length * 12)
+    push(buf)
+  }
+  const out = Buffer.concat(parts)
+  out.writeUInt32LE(ifdOffsets[0], 4)
+  nextPointerAt.forEach((at, i) => out.writeUInt32LE(ifdOffsets[i + 1] ?? 0, at))
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// EPUB — three chapters, an SVG illustration, internal links and one remote
+// image that the viewer must refuse to fetch.
+// ---------------------------------------------------------------------------
+export async function makeEpub() {
+  const zip = new JSZip()
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' })
+  zip.file(
+    'META-INF/container.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`,
+  )
+  const chapter = (title, body) => `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title><style>body{color:#f0f}</style></head><body>${body}</body></html>`
+  zip.file(
+    'OEBPS/content.opf',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>omni-doc-viewer sample</dc:title><dc:identifier id="id">urn:uuid:omni-doc-viewer-sample</dc:identifier><dc:language>en</dc:language></metadata>
+  <manifest>
+    <item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c3" href="chapter3.xhtml" media-type="application/xhtml+xml"/>
+    <item id="art" href="images/art.svg" media-type="image/svg+xml"/>
+  </manifest>
+  <spine><itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/></spine>
+</package>`,
+  )
+  zip.file(
+    'OEBPS/chapter1.xhtml',
+    chapter(
+      'Chapter 1',
+      `<h1 id="start">A sample book</h1>
+<p>This EPUB is read entirely in your browser. Each chapter is a page; the book's own styling is ignored so every book looks the same and stays readable.</p>
+<p><img src="images/art.svg" alt="A simple illustration"/></p>
+<p>Jump to <a href="chapter2.xhtml">chapter two</a>, or to <a href="chapter3.xhtml#end">the end of chapter three</a>.</p>
+<p>The picture below lives on a remote server, so it is never requested: <img src="https://example.invalid/tracker.png" alt="remote"/></p>`,
+    ),
+  )
+  zip.file(
+    'OEBPS/chapter2.xhtml',
+    chapter(
+      'Chapter 2',
+      `<h1>Chapter two</h1>
+<p>Chapters are sanitized: <script>document.title = 'hacked'</script>scripts, forms and frames are removed, links open safely in a new tab (<a href="https://example.com/">example.com</a>) and everything else stays text.</p>
+<blockquote>Search works across all chapters.</blockquote>
+<p><a href="chapter1.xhtml#start">Back to the start</a></p>`,
+    ),
+  )
+  zip.file(
+    'OEBPS/chapter3.xhtml',
+    chapter(
+      'Chapter 3',
+      `<h1>Chapter three</h1>
+<table><tr><th>Format</th><th>Engine</th></tr><tr><td>TIFF</td><td>utif2</td></tr><tr><td>EPUB</td><td>JSZip</td></tr><tr><td>RTF</td><td>built in</td></tr></table>
+<p id="end">The end.</p>`,
+    ),
+  )
+  zip.file(
+    'OEBPS/images/art.svg',
+    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120" viewBox="0 0 320 120"><rect width="320" height="120" rx="12" fill="#eaf0ff"/><circle cx="70" cy="60" r="38" fill="#2257d6"/><rect x="130" y="30" width="150" height="60" rx="8" fill="#f59e0b"/></svg>`,
+  )
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+}
+
+// ---------------------------------------------------------------------------
+// RTF — plain text with the usual formatting, a list, a table and a link.
+// ---------------------------------------------------------------------------
+export const SAMPLE_RTF = [
+  '{\\rtf1\\ansi\\deff0',
+  '{\\fonttbl{\\f0\\fswiss Arial;}{\\f1\\fmodern Courier New;}}',
+  '{\\colortbl;\\red34\\green87\\blue214;\\red190\\green30\\blue45;}',
+  '\\pard\\sa200\\qc{\\f0\\fs44\\b omni-doc-viewer}\\par',
+  '\\pard\\sa200 A sample {\\b Rich Text Format} document: {\\i italic}, {\\ul underlined}, {\\cf1 blue}, {\\cf2 red}, and {\\f1 monospaced} text, all drawn from the file as plain DOM.\\par',
+  '\\pard\\li360\\fi-360\\sa60{\\pntext\\f0\\u8226?\\tab}Bulleted item one\\par',
+  '\\pard\\li360\\fi-360\\sa60{\\pntext\\f0\\u8226?\\tab}Bulleted item two\\par',
+  '\\pard\\sa200\\sb200 A table:\\par',
+  '\\trowd\\trgaph108\\cellx2400\\cellx5200\\pard\\intbl{\\b Format}\\cell{\\b Engine}\\cell\\row',
+  '\\trowd\\trgaph108\\cellx2400\\cellx5200\\pard\\intbl RTF\\cell built in\\cell\\row',
+  '\\trowd\\trgaph108\\cellx2400\\cellx5200\\pard\\intbl EPUB\\cell JSZip\\cell\\row',
+  '\\pard\\sb200 A link: {\\field{\\*\\fldinst HYPERLINK "https://github.com/"}{\\fldrslt {\\ul\\cf1 github.com}}}\\par',
+  '}',
+].join('\r\n')

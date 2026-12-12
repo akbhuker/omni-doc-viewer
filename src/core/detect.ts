@@ -72,6 +72,13 @@ export function detectFromExtension(nameOrUrl: string): DocType | undefined {
     case 'htm':
     case 'xhtml':
       return 'html'
+    case 'tif':
+    case 'tiff':
+      return 'tiff'
+    case 'epub':
+      return 'epub'
+    case 'rtf':
+      return 'rtf'
     case 'json':
     case 'jsonl':
     case 'geojson':
@@ -91,6 +98,7 @@ export const CODE_EXTENSIONS = new Set([
 ])
 
 const ZIP_INTERNAL_MARKERS: Array<{ marker: string; type: DocType }> = [
+  { marker: 'application/epub+zip', type: 'epub' }, // the stored `mimetype` entry; before the OOXML folders
   { marker: 'word/', type: 'docx' },
   { marker: 'ppt/', type: 'pptx' },
   { marker: 'xl/', type: 'xlsx' },
@@ -143,6 +151,14 @@ export function encryptedOfficeError(format?: AnyDocType): RenderError {
   )
 }
 
+function looksLikeRtf(bytes: Uint8Array): boolean {
+  let i = 0
+  while (i < 16 && (bytes[i] === 0x20 || bytes[i] === 0x0a || bytes[i] === 0x0d || bytes[i] === 0x09)) i++
+  return (
+    bytes[i] === 0x7b && bytes[i + 1] === 0x5c && bytes[i + 2] === 0x72 && bytes[i + 3] === 0x74 && bytes[i + 4] === 0x66
+  )
+}
+
 /**
  * Detect a document's format purely from its bytes (magic numbers + container
  * inspection). Throws {@link UnsupportedFormatError} for legacy `.doc`/`.ppt`,
@@ -151,6 +167,11 @@ export function encryptedOfficeError(format?: AnyDocType): RenderError {
 export function detectFromBytes(bytes: Uint8Array): DocType | undefined {
   // PDF: "%PDF"
   if (startsWith(bytes, [0x25, 0x50, 0x44, 0x46])) return 'pdf'
+
+  // RTF: "{\rtf" (a few leading blanks are tolerated). Must precede the SVG / text sniffing below.
+  if (looksLikeRtf(bytes)) return 'rtf'
+  // TIFF: "II*\0" (little-endian) or "MM\0*" (big-endian).
+  if (startsWith(bytes, [0x49, 0x49, 0x2a, 0x00]) || startsWith(bytes, [0x4d, 0x4d, 0x00, 0x2a])) return 'tiff'
 
   // Raster/vector images by signature.
   if (
