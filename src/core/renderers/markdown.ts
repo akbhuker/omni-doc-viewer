@@ -25,7 +25,10 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
     const { marked } = await import('marked')
     const DOMPurify = await loadSanitizer()
     const rawHtml = await marked.parse(source, { gfm: true, breaks: false })
-    article.innerHTML = DOMPurify.sanitize(rawHtml)
+    // No <style> / <link>: a stylesheet in the file is not scoped to it, it would restyle the whole page
+    // (and could hide or paint over the viewer's own overlays, such as the watermark). `style=""` on an
+    // element is kept: it only reaches that element.
+    article.innerHTML = DOMPurify.sanitize(rawHtml, { FORBID_TAGS: ['style', 'link', 'meta', 'base'] })
     if (options.code?.highlight !== false) await highlightFences(article, options.code?.maxHighlightLength ?? DEFAULT_MAX_HIGHLIGHT, warn)
   } catch {
     // If parsing/sanitizing is unavailable, fall back to readable plain text.
