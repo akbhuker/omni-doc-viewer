@@ -84,10 +84,12 @@
     "commitlint": "commitlint --edit",
     "prepare": "husky || true",
     "prepublishOnly": "pnpm build",
-    "test:browser": "vitest run --project browser",
-    "test:browser:chromium": "vitest run --project browser --browser.name=chromium",
-    "test:browser:firefox": "vitest run --project browser --browser.name=firefox",
-    "test:browser:webkit": "vitest run --project browser --browser.name=webkit",
+    "test:browser": "pnpm test:browser:main && pnpm test:browser:perf",
+    "test:browser:main": "vitest run --project browser",
+    "test:browser:perf": "vitest run --project browser-perf",
+    "test:browser:chromium": "vitest run --project browser --browser.name=chromium && vitest run --project browser-perf --browser.name=chromium",
+    "test:browser:firefox": "vitest run --project browser --browser.name=firefox && vitest run --project browser-perf --browser.name=firefox",
+    "test:browser:webkit": "vitest run --project browser --browser.name=webkit && vitest run --project browser-perf --browser.name=webkit",
     "fixtures": "node scripts/make-fixtures.mjs"
   },
   "dependencies": {

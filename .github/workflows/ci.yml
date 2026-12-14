@@ -51,4 +51,9 @@ jobs:
       - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
       - run: pnpm samples
       - run: pnpm fixtures
-      - run: pnpm test:browser:${{ matrix.browser }}
+      # Two steps, one after the other, so the timing-sensitive files (project `browser-perf`, one file at a time)
+      # never share the page's main thread with the heavy files of the main project. Same as `pnpm test:browser:<engine>`.
+      - run: pnpm exec vitest run --project browser --browser.name=${{ matrix.browser }}
+      # Runs even when the first step failed, so one run reports both kinds of failure.
+      - run: pnpm exec vitest run --project browser-perf --browser.name=${{ matrix.browser }}
+        if: ${{ !cancelled() }}
