@@ -65,6 +65,8 @@ omni-doc-viewer/
 │  │  ├─ index.ts              #   public exports
 │  │  ├─ render.ts             #   renderDocument(): normalize → detect → lazy-load engine → render
 │  │  ├─ detect.ts             #   format detection (extension, MIME, magic bytes)
+│  │  ├─ office-sanitize.ts    #   clean-up of what docx-preview / pptx-preview write into the page (scripts, unsafe links, remote
+│  │  │                          #   resources, hostile CSS); tests: test/dom/office-sanitize.test.ts, test/browser/office-hostile.test.ts
 │  │  ├─ zip-guard.ts          #   zip-bomb pre-check run by the docx/pptx/xlsx renderers (see test/unit/zip-guard.test.ts)
 │  │  ├─ source.ts             #   normalizeSource(): URL/File/Blob/bytes → Uint8Array (+ progress, auth)
 │  │  ├─ types.ts              #   all public types and error classes
@@ -93,7 +95,7 @@ omni-doc-viewer/
 │  ├─ unit/                    # pure functions, Node (detection, parsers…)
 │  ├─ dom/                     # renderers + React components in happy-dom
 │  ├─ browser/                 # real engines in headless Chromium (Playwright)
-│  ├─ helpers/                 # shared test utilities (fake renderer…)
+│  ├─ helpers/                 # shared test utilities (fake renderer, hostile Word/PowerPoint builders…)
 │  └─ setup.dom.ts             # polyfills for the dom project
 ├─ demo/                       # Vite playground (deployed to GitHub Pages)
 ├─ scripts/                    # sample/fixture generators
