@@ -13,6 +13,7 @@ import type {
   OutlineItem,
   WatermarkOptions,
 } from '../types'
+import type { RenderMessages } from '../messages'
 
 /** One highlighted box of a selection, as fractions (0..1) of its page box. */
 export interface SelectionRect {
@@ -102,6 +103,8 @@ export interface LoadOverrides extends RenderTuning {
   theme?: 'light' | 'dark' | 'auto'
   renderers?: Record<string, RendererLoader | RendererRegistration>
   fallback?: AnyDocType | RendererLoader
+  /** Merged over `ViewerOptions.messages` for this load. */
+  messages?: Partial<RenderMessages>
 }
 
 export interface ViewerOptions extends RenderTuning {
@@ -162,6 +165,12 @@ export interface ViewerOptions extends RenderTuning {
   /** Colour theme applied to `host` (see `RenderOptions.theme`). */
   theme?: 'light' | 'dark' | 'auto'
   styleNonce?: string
+  /**
+   * Translations of the strings renderers and the thumbnail / outline widgets
+   * put on the page (see `RenderMessages`). Missing keys keep the English
+   * defaults. Applied when a document loads.
+   */
+  messages?: Partial<RenderMessages>
 }
 
 export interface ViewerController {
@@ -173,6 +182,8 @@ export interface ViewerController {
   load(source: DocSource, overrides?: LoadOverrides): Promise<RenderResult>
   reload(): Promise<RenderResult>
   getResult(): RenderResult | null
+  /** The effective messages (defaults, `ViewerOptions.messages`, the last load's override). */
+  getMessages(): RenderMessages
 
   goToPage(page: number): void
   nextPage(): void

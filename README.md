@@ -623,7 +623,109 @@ Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, 
 />
 ```
 
-`DocViewerLabels` covers every string (toolbar buttons such as `fitPage`, `fullscreen` and `exitFullscreen`, view-mode toggle, loading/error text, the find bar including `matchCase` and `wholeWord`, and the sidebar names `thumbnails` and `outline`); `DEFAULT_LABELS` is exported so you can spread and override. A **rotate** button appears automatically for formats that support rotation (PDF, images).
+`labels` is **one object for every string the viewer shows**: the toolbar, find bar and password prompt, plus the text the renderers put on the page (table notices, accessible names, in-page fallbacks). Pass only the keys you want to change; `DEFAULT_LABELS` is exported if you prefer to spread and override. A **rotate** button appears automatically for formats that support rotation (PDF, images).
+
+**Toolbar, find bar and password prompt**
+
+| Key | Default |
+|---|---|
+| `toolbar` | `Document navigation` |
+| `previousPage` / `nextPage` | `Previous page` / `Next page` |
+| `pageNumber` | `Page number` |
+| `zoomIn` / `zoomOut` / `resetZoom` | `Zoom in` / `Zoom out` / `Reset zoom` |
+| `fitWidth` / `fitPage` | `Fit width` / `Fit page` |
+| `fullscreen` / `exitFullscreen` | `Fullscreen` / `Exit fullscreen` |
+| `rotate` | `Rotate` |
+| `thumbnails` / `outline` | `Thumbnails` / `Outline` (sidebar buttons and sidebar names) |
+| `search` / `download` / `print` | `Search` / `Download` / `Print` |
+| `singlePage` / `continuous` | `Single page` / `Continuous` |
+| `switchToContinuous` / `switchToSinglePage` | `Switch to continuous scrolling` / `Switch to single page` |
+| `loading` | `Loading document…` |
+| `loadingProgress(percent)` | `Loading document… 40%` |
+| `error(message)` | `Could not display document: …` |
+| `searchPlaceholder` | `Find in document` |
+| `nextMatch` / `previousMatch` / `closeSearch` | `Next match` / `Previous match` / `Close search` |
+| `noMatches` | `No matches` |
+| `matchCase` / `wholeWord` | `Match case` / `Whole word` |
+| `matches(current, total)` | `3 / 12` |
+| `passwordTitle` | `This document is password-protected` |
+| `passwordIncorrect` | `Incorrect password, please try again` |
+| `passwordPlaceholder` / `passwordSubmit` / `passwordCancel` | `Password` / `Open` / `Cancel` |
+
+**Renderer messages** (`RenderMessages`, the same keys work in the core, see below)
+
+| Key | Default | Where |
+|---|---|---|
+| `locale` | the browser's | BCP 47 tag (`'de'`) used to format the numbers in `rowsShown`. |
+| `pageLabel(page)` | `Page 3` | Accessible name of a PDF / TIFF page, a thumbnail, and a printed TIFF image. |
+| `sectionLabel(section)` | `Section 2` | Accessible name of an EPUB section. |
+| `rowsShown(shown, total, locale?)` | `Showing first 1,000 of 2,500 rows` | Notice under a CSV / spreadsheet cut at its row cap (also printed). |
+| `csvData` | `CSV data` | Accessible name of a CSV table. |
+| `hiddenSheet` | `Hidden sheet` | Tooltip of a hidden sheet's tab (`xlsx.showHiddenSheets`). |
+| `imageAlt` | `Image document` | Alt text of an image. |
+| `videoLabel` / `audioLabel` | `Video` / `Audio` | Accessible name of a player when the file has no name. |
+| `htmlTitle` | `HTML document` | Title of the iframe showing an HTML document. |
+| `tiffPageImage(page)` | `TIFF page 1` | Accessible name of a decoded TIFF page. |
+| `tiffPageFailed` | `This TIFF page could not be decoded.` | Shown instead of a TIFF page that fails. |
+| `tiffUnsupportedCompression(code)` | `Unsupported TIFF compression (34712).` | Same, for each reason: |
+| `tiffUnsupportedSampleFormat` | `Unsupported TIFF sample format.` | |
+| `tiffPlanar` | `Planar (separate-plane) TIFF is not supported.` | |
+| `tiffTooLarge` | `This TIFF page needs too much memory to decode.` | |
+| `tiffNoData` | `This TIFF page has no image data.` | |
+| `tiffInvalidTiles` / `tiffOversizedTiles` / `tiffMissingTiles` | `This TIFF page has invalid tiles.` / `…has oversized tiles.` / `…is missing tiles.` | |
+| `tiffDataOutsideFile` | `The image data of this TIFF page lies outside the file (is it truncated?).` | |
+| `tiffPrintFailed(page)` | `Page 2 could not be decoded.` | Printed in place of a TIFF page that fails. |
+| `epubSectionUnreadable` | `This section is too large or could not be read.` | EPUB section placeholders. |
+| `epubSectionUnparsable` | `This section could not be parsed.` | |
+| `epubSectionFailed` | `This section could not be displayed.` | |
+| `rtfEmpty` | `This document has no readable text.` | RTF without text. |
+| `rtfTruncated` | `The rest of this very large document is not shown.` | RTF cut for size. |
+| `outlineLabel` | `Document outline` | Accessible name of the outline tree (`<DocViewer>` uses `labels.outline` for the sidebar and tree). |
+| `outlineUntitled` | `Untitled` | Outline entry without a title. |
+
+Developer-facing text stays English and stable: `Error` / `RenderError` messages and `onWarning` warnings are never translated.
+
+A German example, including the renderer messages:
+
+```tsx
+<DocViewer
+  source={file}
+  pagination
+  thumbnails
+  outline
+  labels={{
+    // toolbar & find bar
+    previousPage: 'Vorherige Seite', nextPage: 'Nächste Seite', download: 'Herunterladen', print: 'Drucken',
+    search: 'Suchen', searchPlaceholder: 'Im Dokument suchen', noMatches: 'Keine Treffer',
+    matches: (c, t) => `${c} von ${t}`,
+    loading: 'Dokument wird geladen…', error: (m) => `Dokument konnte nicht angezeigt werden: ${m}`,
+    // what the renderers print on the page
+    locale: 'de',
+    pageLabel: (n) => `Seite ${n}`,
+    sectionLabel: (n) => `Abschnitt ${n}`,
+    rowsShown: (shown, total, locale) => `Die ersten ${shown.toLocaleString(locale)} von ${total.toLocaleString(locale)} Zeilen werden angezeigt`,
+    csvData: 'CSV-Daten',
+    hiddenSheet: 'Ausgeblendetes Blatt',
+    imageAlt: 'Bilddokument',
+    htmlTitle: 'HTML-Dokument',
+    tiffPageFailed: 'Diese TIFF-Seite konnte nicht dekodiert werden.',
+    rtfEmpty: 'Dieses Dokument enthält keinen lesbaren Text.',
+    outlineUntitled: 'Ohne Titel',
+  }}
+/>
+```
+
+Changing a toolbar string never touches the document. The renderer messages are part of the rendered page, so changing one of **them** (e.g. switching language at runtime) re-renders the document, which returns to its first page. Messages are compared by what they say, not by identity, so inline arrow functions like the ones above do not reload on every render. Without React, pass `messages` to `renderDocument()` / `createViewer()` / `viewer.load()`, and the `createThumbnailStrip` / `createOutlineTree` widgets pick the same strings up from the controller:
+
+```ts
+import { createViewer, createOutlineTree, DEFAULT_MESSAGES, type RenderMessages } from 'omni-doc-viewer'
+
+const messages: Partial<RenderMessages> = { ...germanMessages, pageLabel: (n) => `Seite ${n}` }
+const viewer = createViewer({ host, messages })
+createOutlineTree(viewer, { container })   // uses messages.outlineLabel / outlineUntitled
+```
+
+`DEFAULT_MESSAGES` (the English defaults) and `resolveMessages(...partials)` are exported for custom renderers, which receive the partial as `input.options.messages`.
 
 ---
 
@@ -671,6 +773,7 @@ function renderDocument(options: RenderOptions): Promise<RenderResult>
 | `limits` | `{ maxUncompressedBytes?, maxCompressionRatio? }` | Zip-bomb limits (default 1 GiB inflated, ratio 200); see [Security](#security). |
 | `renderers` | `Record<string, loader \| registration>` | Custom / overriding renderers. |
 | `fallback` | `AnyDocType \| loader` | Render undetectable input with this type/loader. |
+| `messages` | `Partial<RenderMessages>` | Translations of the text renderers put on the page ([details](#customizing-the-toolbar--translations)). |
 
 ```ts
 const view = await renderDocument({
@@ -1239,7 +1342,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
 ## Accessibility
 
 - **PDF text layer** (on by default) makes PDFs **selectable, searchable, and readable by screen readers** — not just an image of a page.
-- Each PDF page is a labelled region (`role="region"`, `aria-label="Page N"`).
+- Each PDF page is a labelled region (`role="region"`, `aria-label="Page N"`; translatable through `labels.pageLabel`).
 - Toolbar controls have `aria-label`s and are keyboard-operable; the viewport is focusable and responds to arrow/Page/Home/End keys and the [shortcuts](#page-navigation-pagination).
 - The error state uses `role="alert"`.
 

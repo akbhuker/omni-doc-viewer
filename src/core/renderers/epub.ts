@@ -3,6 +3,7 @@ import { RenderError, type ArchiveLimits, type Renderer, type RendererInput } fr
 import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from '../encoding'
 import { loadSanitizer } from '../sanitize'
+import { resolveMessages } from '../messages'
 import { ensureStyles } from '../styles'
 import { cleanTitle, createDomOutline } from '../outline'
 import { createEpubOutline, parseNavDocument, parseNcx, type TocNode, type TocTarget } from './epub-outline'
@@ -380,6 +381,7 @@ let bookCounter = 0
 
 export const render: Renderer = async (input: RendererInput) => {
   const { container, bytes, options, signal, warn } = input
+  const messages = resolveMessages(options.messages)
   const { default: JSZipCtor } = await import('jszip')
   let zip: JSZip
   try {
@@ -448,13 +450,13 @@ export const render: Renderer = async (input: RendererInput) => {
     const entry = find(idx, chapter.path)
     const data = entry ? await readBytes(idx, entry, MAX_CHAPTER_BYTES) : undefined
     if (!data) {
-      section.textContent = 'This section is too large or could not be read.'
+      section.textContent = messages.epubSectionUnreadable
       warn({ code: 'epub/chapter-unreadable', message: `Chapter ${chapter.path} could not be read.`, details: { path: chapter.path } })
       return
     }
     const doc = parseChapter(decodeText(data))
     if (!doc) {
-      section.textContent = 'This section could not be parsed.'
+      section.textContent = messages.epubSectionUnparsable
       return
     }
     const body = bodyOf(doc)
@@ -595,7 +597,7 @@ export const render: Renderer = async (input: RendererInput) => {
     const section = document.createElement('section')
     section.className = 'odv-epub-page'
     section.setAttribute('role', 'region')
-    section.setAttribute('aria-label', `Section ${i + 1}`)
+    section.setAttribute('aria-label', messages.sectionLabel(i + 1))
     section.id = pageId(i)
     section.dataset.odvPage = String(i + 1)
     sections.appendChild(section)
@@ -603,7 +605,7 @@ export const render: Renderer = async (input: RendererInput) => {
     try {
       await buildChapter(chapters[i]!, i, section)
     } catch (err) {
-      section.replaceChildren(document.createTextNode('This section could not be displayed.'))
+      section.replaceChildren(document.createTextNode(messages.epubSectionFailed))
       warn({ code: 'epub/chapter-failed', message: `Chapter ${chapters[i]!.path} failed: ${String(err)}` })
     }
     if (i % 8 === 7) await new Promise<void>((r) => setTimeout(r, 0))

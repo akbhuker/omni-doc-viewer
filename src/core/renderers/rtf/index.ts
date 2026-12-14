@@ -1,4 +1,5 @@
 import type { Renderer } from '../../types'
+import { resolveMessages } from '../../messages'
 import { createDomSearchProvider } from '../../search/dom'
 import { ensureStyles } from '../../styles'
 import { parseRtf, type RtfBlock, type RtfFormat, type RtfParagraph, type RtfRun, type RtfTable } from './parser'
@@ -43,7 +44,8 @@ function hasStyle(fmt: RtfFormat): boolean {
   return fmt.bold || fmt.italic || fmt.underline || fmt.strike || fmt.sup || fmt.sub || !!fmt.size || !!fmt.color || !!fmt.background || fmt.font !== undefined
 }
 
-export const render: Renderer = async ({ container, bytes, signal, warn }) => {
+export const render: Renderer = async ({ container, bytes, signal, warn, options }) => {
+  const m = resolveMessages(options.messages)
   const doc = parseRtf(bytes)
   if (!doc.hasHeader) warn({ code: 'rtf/no-header', message: 'This file does not start with "{\\rtf", so it may not be an RTF document.' })
   if (doc.truncated) warn({ code: 'rtf/truncated', message: 'This RTF document is very large; only the first part is shown.' })
@@ -153,14 +155,14 @@ export const render: Renderer = async ({ container, bytes, signal, warn }) => {
   if (doc.blocks.length === 0) {
     const empty = document.createElement('p')
     empty.className = 'odv-rtf-empty'
-    empty.textContent = 'This document has no readable text.'
+    empty.textContent = m.rtfEmpty
     page.appendChild(empty)
   }
   if (doc.truncated) {
     const note = document.createElement('p')
     note.className = 'odv-rtf-empty'
     note.setAttribute('role', 'note')
-    note.textContent = 'The rest of this very large document is not shown.'
+    note.textContent = m.rtfTruncated
     page.appendChild(note)
   }
 

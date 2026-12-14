@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createViewer, initialViewerState } from '../core/viewer/controller'
 import type { DocumentSelection, ViewerController, ViewerState, ViewMode } from '../core/viewer/types'
+import { messagesKey, type RenderMessages } from '../core/messages'
 import type {
   AnyDocType,
   DocSource,
@@ -33,6 +34,8 @@ export interface UseViewerInput extends RenderTuning {
   theme?: 'light' | 'dark' | 'auto'
   initialZoom?: number | 'fit-width' | 'auto'
   gestures?: boolean
+  /** Translations for what the renderers print on the page. Compared by value; a change reloads the document. */
+  messages?: Partial<RenderMessages>
 }
 
 /** Always-current ref to a value (safe to read from async callbacks). */
@@ -72,6 +75,8 @@ export function useViewer(input: UseViewerInput): {
 
   const latest = useLatest(input)
   const key = tuningKey({ pdf: input.pdf, pptx: input.pptx, docx: input.docx, csv: input.csv, xlsx: input.xlsx, html: input.html, code: input.code, limits: input.limits })
+  // Inline label functions get a new identity every render: compare what they SAY, not what they are.
+  const msgKey = messagesKey(input.messages)
 
   useEffect(() => {
     const host = hostRef.current
@@ -93,21 +98,22 @@ export function useViewer(input: UseViewerInput): {
         onProgress: (l, t) => latest.current.onProgress?.(l, t),
         onSelectionChange: (s) => latest.current.onSelectionChange?.(s),
         watermark: latest.current.watermark,
+        messages: latest.current.messages,
       })
       previous?.destroy()
       controllerRef.current = controller
       createdFor.current = { pagination }
       controller.subscribe(setState)
     }
-    const { pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback } = latest.current
+    const { pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages } = latest.current
     controller
-      .load(source, { type, pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback })
+      .load(source, { type, pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages })
       .catch(() => {
       /* surfaced through state + onError */
     })
     // `key` stands in for pdf/pptx/docx (compared by value); callbacks are read via `latest`.
     // initialZoom/gestures are read when the controller is created.
-  }, [hostRef, stageRef, source, type, key, pagination, initialViewMode, theme, initialZoom, gestures, latest])
+  }, [hostRef, stageRef, source, type, key, msgKey, pagination, initialViewMode, theme, initialZoom, gestures, latest])
 
   // A watermark change repaints the overlays in place; it never reloads the document.
   const watermarkKey = JSON.stringify(input.watermark ?? null)

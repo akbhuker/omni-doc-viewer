@@ -1,5 +1,12 @@
-/** Every user-visible string in the React viewer, for translation. */
-export interface DocViewerLabels {
+import { DEFAULT_MESSAGES, type RenderMessages } from '../core/messages'
+
+/**
+ * Every user-visible string in the React viewer, for translation: the toolbar,
+ * search bar and password prompt below, plus the strings the renderers and the
+ * thumbnail / outline sidebars put on the page ({@link RenderMessages}, e.g.
+ * `rowsShown`, `hiddenSheet`, `imageAlt`; `pageLabel` serves both).
+ */
+export interface DocViewerLabels extends RenderMessages {
   toolbar: string
   previousPage: string
   nextPage: string
@@ -13,7 +20,6 @@ export interface DocViewerLabels {
   exitFullscreen: string
   rotate: string
   thumbnails: string
-  pageLabel: (page: number) => string
   outline: string
   search: string
   download: string
@@ -41,6 +47,7 @@ export interface DocViewerLabels {
 }
 
 export const DEFAULT_LABELS: DocViewerLabels = {
+  ...DEFAULT_MESSAGES,
   toolbar: 'Document navigation',
   previousPage: 'Previous page',
   nextPage: 'Next page',
@@ -54,7 +61,6 @@ export const DEFAULT_LABELS: DocViewerLabels = {
   exitFullscreen: 'Exit fullscreen',
   rotate: 'Rotate',
   thumbnails: 'Thumbnails',
-  pageLabel: (page) => `Page ${page}`,
   outline: 'Outline',
   search: 'Search',
   download: 'Download',
