@@ -7,6 +7,19 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). Do not edit it by
 hand — write good commit messages instead.
 
+## [0.2.4](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.3...omni-doc-viewer-v0.2.4) (2026-12-14)
+
+
+### Bug Fixes
+
+* **core:** copy whole chunked files in firefox, fast highlights and unselectable watermark in safari ([0b470b6](https://github.com/akbhuker/omni-doc-viewer/commit/0b470b676483c446aba41deef851803066e6e461))
+
+
+### Performance Improvements
+
+* **office:** skip layout of off-screen word pages and slides, parse decks once ([6826e33](https://github.com/akbhuker/omni-doc-viewer/commit/6826e3363cd141fec10f739f7393c3d6a7080c44))
+* **xlsx:** read workbooks in a web worker so the page never freezes ([434d4b3](https://github.com/akbhuker/omni-doc-viewer/commit/434d4b343cbfd94207bc57c8b8b1a6b93c7c1415))
+
 ## [0.2.3](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.2...omni-doc-viewer-v0.2.3) (2026-12-14)
 
 
