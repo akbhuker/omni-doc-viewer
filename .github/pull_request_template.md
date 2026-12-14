@@ -1,7 +1,9 @@
 <!--
-PR title MUST be a Conventional Commit, e.g.:
+PRs are merged with "Rebase and merge": every commit lands on main as it is and
+becomes a changelog line, so each commit must be a Conventional Commit, e.g.:
   fix(pptx): strip phantom slideMaster from Content_Types
-It becomes the squash-merge commit message and drives the changelog.
+Fold review fixes into their commits (git commit --fixup + git rebase -i --autosquash).
+Give the PR a Conventional Commit title too.
 -->
 
 ## What & why

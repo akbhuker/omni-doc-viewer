@@ -343,7 +343,7 @@ Then open a pull request from your branch to `akbhuker/omni-doc-viewer:main` —
 GitHub shows a **Compare & pull request** button right after you push, or run
 `gh pr create --fill`.
 
-- The **PR title must be a Conventional Commit** too (it becomes the squash-merge commit).
+- Give the PR a Conventional Commit title too, so it reads well in the list of PRs.
 - Fill in the template: what and why, `Closes #<issue>`, the checklist.
 - Keep one logical change per PR. Two unrelated fixes = two PRs.
 - Include screenshots/GIFs for anything visual.
@@ -357,9 +357,22 @@ GitHub shows a **Compare & pull request** button right after you push, or run
    to see why; push a fix commit — no need to open a new PR.
 2. **A maintainer reviews.** Expect questions and suggestions; that's normal.
    Reply to each comment, push follow-up commits, and click *Resolve* when done.
-3. **Merge.** Maintainers squash-merge, so your branch's commit history doesn't
-   have to be tidy — the PR title becomes the single commit on `main`.
-4. Your change ships in the next release (see [Releases](#releases-maintainers)).
+3. **Tidy your commits before merge.** PRs are merged with **Rebase and merge**:
+   every commit in your PR lands on `main` exactly as it is, and each one becomes a
+   line in the changelog. So each commit should be one meaningful change with a
+   good Conventional Commit message. Fold review fixes into the commit they fix
+   instead of adding "fix typo" commits:
+
+   ```bash
+   git commit --fixup <sha-of-the-commit-to-fix>   # for each follow-up change
+   git rebase -i --autosquash main                  # folds the fixups in (save and close the editor)
+   git push --force-with-lease                      # update the PR
+   ```
+
+   If you're unsure, push the follow-up commits normally and say so: a maintainer
+   can tidy them before merging.
+4. **Merge.** A maintainer rebases your commits onto `main`.
+5. Your change ships in the next release (see [Releases](#releases-maintainers)).
 
 ---
 
@@ -439,8 +452,10 @@ Releases are automated with
 [release-please](https://github.com/googleapis/release-please). Nobody bumps the
 version or edits `CHANGELOG.md` by hand.
 
-1. Conventional commits land on `main` through pull requests merged with a merge
-   commit, so every commit's message reaches the changelog.
+1. Conventional commits land on `main` through pull requests merged with
+   **Rebase and merge** (the only merge method enabled), so each commit appears
+   once in the changelog. Merge commits and squash merges are disabled: GitHub
+   puts the PR title into those, and release-please would count the change twice.
 2. release-please opens/updates a **"chore(main): release x.y.z"** PR that bumps
    the version and writes the changelog from those commits.
 3. Merging that PR creates a git tag + GitHub Release, which triggers the
