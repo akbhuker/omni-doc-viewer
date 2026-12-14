@@ -6,6 +6,8 @@ import { assertOdsSize } from './ods'
 import { assertArchiveSafe } from '../../zip-guard'
 import { joinPages, rowsToTsv } from '../../text-extract'
 import { createFillResolver } from './style'
+import { createCellStyles, createPresenter, type Presenter, type SheetStyles } from './cellstyle'
+import { createSurfaceColor } from './surface'
 import { readFrozenPanes, type FrozenPane } from './frozen'
 import { externalHref, parseInternalRef } from './links'
 import { createWorkbookSearch } from './search'
@@ -19,12 +21,18 @@ interface SheetInfo {
   hidden: number
   ws: any
   pane?: FrozenPane
+  /** Position in the workbook's sheet list (the shown sheets can be fewer). */
+  index: number
 }
 
 interface SheetContext {
   /** Whether an internal hyperlink target points somewhere in this workbook. */
   isInternalLink(target: string): boolean
   fillOf: ReturnType<typeof createFillResolver>
+  /** Turns a cell format into what the table draws. */
+  presenter: Presenter
+  /** Fonts, alignment and wrap of this sheet's cells (zip workbooks only); rows from `endRow` (0-based, absolute) on are not read. */
+  styles?: (endRow: number) => SheetStyles | undefined
   pane?: FrozenPane
 }
 
@@ -179,10 +187,12 @@ function sheetSource(
   const frozen = fzRows > 0 || fzCols > 0 ? { rows: fzRows, cols: fzCols } : undefined
 
   // Presentation of one cell, read from the parsed sheet only when its row renders.
-  const RIGHT: CellInfo = { align: 'right' }
-  const CENTER: CellInfo = { align: 'center' }
+  // Fonts, alignment and wrap come from the sheet's cell formats, scanned on the first lookup.
+  const styles = ctx.styles?.(range.s.r + rowCount)
+  const absRow = (row: number): number => range.s.r + (visRows ? visRows[row]! : row)
+  const absCol = (col: number): number => range.s.c + (visCols ? visCols[col]! : col)
   const getCellInfo = (row: number, col: number): CellInfo | undefined => {
-    const r = range.s.r + (visRows ? visRows[row]! : row)
+    const r = absRow(row)
     const cell = ws[`${header[col]}${r + 1}`]
     if (!cell) return undefined
     const fill = cell.s ? ctx.fillOf(cell.s) : undefined
@@ -194,9 +204,10 @@ function sheetSource(
       else if (ctx.isInternalLink(target)) link = { internal: target }
     }
     const align = cell.t === 'n' || cell.t === 'd' ? 'right' : cell.t === 'b' || cell.t === 'e' ? 'center' : undefined
-    if (!fill && !link) return align === 'right' ? RIGHT : align === 'center' ? CENTER : undefined
-    return { bg: fill?.bg, color: fill?.color, align, link }
+    const info = ctx.presenter.info(styles?.at(r, absCol(col)), align, fill)
+    return link ? { ...info, link } : info
   }
+  const getCellTextStyle = styles ? (row: number, col: number) => ctx.presenter.text(styles.at(absRow(row), absCol(col))) : undefined
 
   const source: TableSource = {
     rowCount: outRows,
@@ -206,6 +217,7 @@ function sheetSource(
     merges,
     frozen,
     getCellInfo,
+    getCellTextStyle,
     getRows(start, end) {
       end = Math.min(end, outRows)
       if (end <= start) return []
@@ -278,11 +290,14 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   }
   const flags: Array<{ Hidden?: number }> = wb.Workbook?.Sheets ?? []
   const panes = readFrozenPanes(wb.files, wb.SheetNames)
+  // Zip workbooks only: fonts and alignment live in xl/styles.xml. This keeps the worksheet parts until each sheet is scanned.
+  const cellStyles = createCellStyles(wb.files, wb.SheetNames, wb.Themes)
   delete wb.files // the inflated archive is not needed once the pane tags are read
   delete wb.keys
   const fillOf = createFillResolver(wb.Themes)
   const all: SheetInfo[] = (wb.SheetNames as string[]).map((name, i) => ({
     name,
+    index: i,
     hidden: flags[i]?.Hidden ?? 0,
     ws: wb.Sheets[name],
     pane: panes[i],
@@ -333,8 +348,10 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     const lower = name.toLowerCase()
     return sheets.findIndex((s) => s.name.toLowerCase() === lower)
   }
-  const ctx: Omit<SheetContext, 'pane'> = {
+  const surface = createSurfaceColor(content, () => table?.refresh())
+  const ctx: Omit<SheetContext, 'pane' | 'styles'> = {
     fillOf,
+    presenter: createPresenter(surface.read),
     // Only links that land on a sheet we show are links; the rest stay text.
     isInternalLink(target) {
       const ref = parseInternalRef(target)
@@ -343,7 +360,11 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   }
   /** Built once per sheet (the search scans sheets that are not shown). */
   function bundleFor(index: number): SheetBundle {
-    return (bundles[index] ??= sheetSource(XLSX, sheets[index]!.ws, maxRows, showHidden, { ...ctx, pane: sheets[index]!.pane }))
+    return (bundles[index] ??= sheetSource(XLSX, sheets[index]!.ws, maxRows, showHidden, {
+        ...ctx,
+        pane: sheets[index]!.pane,
+        styles: (endRow) => cellStyles?.forSheet(sheets[index]!.index, endRow),
+      }))
   }
 
   /** Follow a workbook-internal hyperlink: switch sheet, then select the cell. */
@@ -496,6 +517,8 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
       workbookSearch.provider.clear()
       workbookSearch.destroy()
       tabsObserver?.disconnect()
+      surface.destroy()
+      cellStyles?.release()
       table?.destroy()
       container.replaceChildren()
     },
