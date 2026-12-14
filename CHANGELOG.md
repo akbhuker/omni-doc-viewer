@@ -7,6 +7,13 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). Do not edit it by
 hand — write good commit messages instead.
 
+## [0.2.3](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.2...omni-doc-viewer-v0.2.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **core:** sanitize word and powerpoint output from untrusted files ([4a1c738](https://github.com/akbhuker/omni-doc-viewer/commit/4a1c738287b9229eaec74285b5c3cbac156df89c))
+
 ## [0.2.2](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.1...omni-doc-viewer-v0.2.2) (2026-12-14)
 
 
