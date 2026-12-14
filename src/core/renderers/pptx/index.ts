@@ -3,7 +3,15 @@ import { assertArchiveSafe } from '../../zip-guard'
 import { rasterizeMetafile } from './metafile'
 import { createDomSearchProvider } from '../../search/dom'
 import { inspectPptx, type PptxInspection } from './inspect'
-import { sanitizePptx } from './sanitize'
+import { sanitizePptx, cleanUntrustedPackage } from './sanitize'
+import {
+  describeCounts,
+  emptyCounts,
+  sanitizeOfficeDom,
+  totalCount,
+  watchOfficeDom,
+  type OfficeSanitizeCounts,
+} from '../../office-sanitize'
 import { extractSlideTitles } from './titles'
 import { cleanTitle, createDomOutline, type OutlineEntry } from '../../outline'
 
@@ -66,6 +74,8 @@ interface PreparedPptx {
   objectUrls: string[]
   /** Title-placeholder text per slide part (`ppt/slides/slideN.xml`). */
   titles: Map<string, string>
+  /** External relationships removed from the package before the engine read it. */
+  externalRelationships: number
 }
 
 /**
@@ -91,7 +101,10 @@ async function preparePptx(
   const mediaMap: Record<string, string> = {}
   const objectUrls: string[] = []
   let inspection: PptxInspection | undefined
+  /** True only once the clean-up has run and found nothing to change. */
+  let originalIsSafe = false
   let titles = new Map<string, string>()
+  let externalRelationships = 0
   try {
     const JSZip = (await import('jszip')).default
     const zip = await JSZip.loadAsync(bytes)
@@ -107,6 +120,13 @@ async function preparePptx(
     const repaired = await sanitizePptx(zip, inspection)
     for (const w of repaired.warnings) warn(w)
     let structureChanged = repaired.changed
+
+    // --- 0b. nothing may point outside the package ---
+    const cleaned = await cleanUntrustedPackage(zip)
+    externalRelationships = cleaned.externalRelationships
+    if (cleaned.changed) structureChanged = true
+    // From here on the original bytes may only be used if cleaning changed nothing in them.
+    originalIsSafe = !cleaned.changed
 
     // --- 1. media map (with metafile conversion) ---
     const media = Object.values(zip.files).filter(
@@ -149,10 +169,16 @@ async function preparePptx(
     const buffer = structureChanged
       ? await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' })
       : fallback
-    return { mediaMap, buffer, inspection, objectUrls, titles }
+    return { mediaMap, buffer, inspection, objectUrls, titles, externalRelationships }
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
-    return { mediaMap, buffer: fallback, inspection, objectUrls, titles }
+    if (err instanceof RenderError) throw err
+    // Fail closed: the untouched deck is only a fallback when it was checked and needed no changes;
+    // otherwise it may still point outside the package or carry markup the clean-up would remove.
+    if (!originalIsSafe) {
+      throw new RenderError('This presentation could not be prepared safely and was not opened.', 'PPTX_UNSAFE', 'pptx', { cause: err })
+    }
+    return { mediaMap, buffer: fallback, inspection, objectUrls, titles, externalRelationships }
   }
 }
 
@@ -328,7 +354,11 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
 
   // Build the media map (with EMF/WMF → PNG) and a deck buffer with
   // placeholder-picture geometry inlined, in a single pass over the zip.
-  const { mediaMap, buffer: arrayBuffer, inspection, objectUrls, titles } = await preparePptx(bytes, warn, signal)
+  const { mediaMap, buffer: arrayBuffer, inspection, objectUrls, titles, externalRelationships } = await preparePptx(
+    bytes,
+    warn,
+    signal,
+  )
 
   // Patch the engine's getMedia so images it would otherwise miss still
   // resolve (and metafiles serve our converted PNG). We grab the prototype
@@ -388,6 +418,23 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     wrapper.style.setProperty('max-width', 'var(--odv-page-max-width, 100%)')
   }
 
+  // The deck is untrusted and the engine writes its markup straight into the
+  // page: clean it, and keep cleaning what the engine adds later (charts).
+  const counts: OfficeSanitizeCounts = { ...emptyCounts(), externalRelationships }
+  sanitizeOfficeDom(host, {}, counts)
+  let warnedUnsafe = false
+  const warnUnsafe = () => {
+    if (warnedUnsafe || totalCount(counts) === 0) return
+    warnedUnsafe = true
+    warn({
+      code: 'pptx/removed-unsafe-content',
+      message: `Removed unsafe content from this presentation (${describeCounts(counts)}).`,
+      details: { ...counts },
+    })
+  }
+  warnUnsafe()
+  const stopWatching = watchOfficeDom(host, {}, counts, warnUnsafe)
+
   // Hide any image the browser still can't render (missing src, or an EMF/WMF
   // vector format browsers can't decode) so we never show the broken glyph.
   hideBrokenImages(host)
@@ -436,6 +483,7 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     search: createDomSearchProvider({ root: host, pages }),
     outline,
     destroy() {
+      stopWatching()
       try {
         previewer.destroy?.()
       } catch {
