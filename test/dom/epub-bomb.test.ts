@@ -99,6 +99,27 @@ describe('epub decompression bombs', () => {
     }
   })
 
+  it('honours RenderOptions.limits for the book-wide budget and ratio', async () => {
+    const chapters = Array.from({ length: 6 }, (_, i) => ({ path: `OEBPS/c${i}.xhtml`, xhtml: `<p>${'word '.repeat(1000)}${i}</p>` }))
+    const warnings: string[] = []
+    result = await renderDocument({
+      container,
+      source: new File([(await makeEpub({ chapters })).slice()], 'book.epub'),
+      limits: { maxUncompressedBytes: 20_000 },
+      onWarning: (w) => warnings.push(w.code),
+    })
+    expect(result.pages!.filter((p) => p.textContent!.includes('word')).length).toBeLessThan(6)
+    expect(warnings).toContain('epub/size-limit')
+    result.destroy()
+    const bytes = await withZeroEntry(await base(), 'OEBPS/c1.xhtml', 3_000_000) // 3 MB at ~1000:1
+    result = await renderDocument({ container, source: new File([bytes.slice()], 'book.epub') })
+    expect(result.pages![0]!.textContent).toMatch(/too large|could not be read/i) // ratio ~1000 > default 150
+    result.destroy()
+    result = await renderDocument({ container, source: new File([bytes.slice()], 'book.epub'), limits: { maxCompressionRatio: 5_000_000 } })
+    expect(result.pages![0]!.textContent).not.toMatch(/too large|could not be read/i) // the caller allowed it
+    expect(result.pages![1]!.textContent).toContain('second')
+  })
+
   it('still reads ordinary books', async () => {
     result = await open(await base())
     expect(result.pages![0]!.textContent).toContain('first')

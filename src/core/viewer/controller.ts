@@ -282,6 +282,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
         xlsx: overrides?.xlsx ?? options.xlsx,
         html: overrides?.html ?? options.html,
         code: overrides?.code ?? options.code,
+        limits: overrides?.limits ?? options.limits,
         renderers: overrides?.renderers ?? options.renderers,
         fallback: overrides?.fallback ?? options.fallback,
         fetchOptions: overrides?.fetchOptions ?? options.fetchOptions,

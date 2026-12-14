@@ -333,6 +333,7 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows? }` | false / false / 200 000 | Show hidden sheets; show hidden rows and columns; cap the rows parsed per sheet. |
 | `html` | `{ sanitize?, height? }` | true / 80vh | HTML sanitization & iframe height. |
 | `code` | `{ highlight?, language?, maxHighlightLength? }` | true / by file name / 300 000 | Syntax highlighting for code, JSON and Markdown fences ([details](#configuration--per-format-tuning)). |
+| `limits` | `{ maxUncompressedBytes?, maxCompressionRatio? }` | 1 GiB / 200 | Zip-bomb limits for docx, pptx, xlsx and the EPUB book budget ([details](#security)). |
 | `renderers` | `Record<string, loader \| registration>` | — | Custom / overriding renderers ([details](#custom-renderers-and-fallbacks)). |
 | `fallback` | `AnyDocType \| loader` | — | What to render when detection fails. |
 | `className` | `string` | — | Applied to the root element. |
@@ -666,6 +667,7 @@ function renderDocument(options: RenderOptions): Promise<RenderResult>
 | `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows? }` | Hidden sheets; hidden rows/columns; per-sheet row cap. |
 | `html` | `{ sanitize?, height? }` | HTML sanitization & iframe height. |
 | `code` | `{ highlight?, language?, maxHighlightLength? }` | Syntax highlighting for code, JSON and Markdown fences. |
+| `limits` | `{ maxUncompressedBytes?, maxCompressionRatio? }` | Zip-bomb limits (default 1 GiB inflated, ratio 200); see [Security](#security). |
 | `renderers` | `Record<string, loader \| registration>` | Custom / overriding renderers. |
 | `fallback` | `AnyDocType \| loader` | Render undetectable input with this type/loader. |
 
@@ -915,6 +917,10 @@ interface RenderTuning {
     language?: string           // force a language, e.g. 'python' or 'ts', instead of using the file name
     maxHighlightLength?: number // skip highlighting above this many characters. Default 300000
   }
+  limits?: {
+    maxUncompressedBytes?: number  // most the whole archive may inflate to (docx, pptx, xlsx, ods…). Default 1073741824 (1 GiB); EPUB: 200000000
+    maxCompressionRatio?: number   // most a part over 10 MB may expand vs. its stored size. Default 200; EPUB: 150
+  }
 }
 ```
 
@@ -935,6 +941,8 @@ interface RenderTuning {
 | `code.highlight` | `true` | Set `false` to show code, JSON and Markdown fences as plain monospace text (nothing from highlight.js is downloaded). |
 | `code.language` | from the file name | Force a language for a file without a useful extension (`'python'`, `'ts'`, `'dockerfile'`, …). Unknown names stay plain: the language is never guessed. Does not affect Markdown fences, which use their own ```` ```lang ```` tag. |
 | `code.maxHighlightLength` | `300000` | Highlighting runs on the main thread (about 0.3–0.4 s for 300 000 characters in Chrome), so larger files, and files with a line over 1000 characters (minified bundles), are shown plain. For Markdown the budget is shared by all fences in the document. Raise it if you accept a longer pause. |
+| `limits.maxUncompressedBytes` | 1 GiB (EPUB 200 MB) | The most an archive may really inflate to before `.docx`, `.pptx`, `.xlsx` (and `.xlsm`, `.xlsb`, `.ods`) are refused with `ARCHIVE_TOO_LARGE`. Raise it for legitimately huge workbooks; lower it on small devices. See [Security](#security). |
+| `limits.maxCompressionRatio` | `200` (EPUB `150`) | A part that inflates past 10 MB and to more than this many times its stored size is refused. Real documents sit around 3–30; set `Infinity` to switch the ratio rule off (the size cap still applies). |
 | `csv.maxRows` / `xlsx.maxRows` | `200000` | Lower for memory-constrained devices. When the cap cuts data, `meta.truncated = { rows, total }` is set, a notice is shown and a `csv/truncated` / `xlsx/truncated` warning is emitted. |
 
 > **Code view markup.** Rows are no longer one element per line: the view is `pre.odv-code` > `.odv-code-body` > `.odv-code-chunk` (250 lines each, skipped by the browser until visible), each holding `.odv-code-ln` (the line numbers, one text node, not selectable) and `code.odv-code-text` (the code, with `.odv-tk-*` token spans). The old `.odv-code-line` rows are gone, so update any CSS that targeted them. Plain text uses `div.odv-text` > `pre.odv-text-chunk` (1 000 lines each) in the same way.
@@ -1037,6 +1045,8 @@ try {
 | `TIFF_INVALID` | tiff | The file is not a readable classic TIFF (damaged, truncated before the first page, BigTIFF), or a page is larger than 100 megapixels / 32 767 px on a side. | `{ width, height }` for oversized pages |
 | `EPUB_ENCRYPTED` | epub | The book is DRM-protected (`META-INF/encryption.xml` encrypts something other than fonts), so its content can't be read. | `{ encrypted }` — the first encrypted paths |
 | `EPUB_INVALID` | epub | Not a readable EPUB: not a zip, missing/broken `container.xml` or package file, or no readable chapters. | `{ cause }` for zip errors |
+| `ARCHIVE_TOO_LARGE` | docx, xlsx, pptx | The file is a zip that unpacks to more than `limits.maxUncompressedBytes` (default 1 GiB), has a part past 10 MB that expands more than `limits.maxCompressionRatio` (default 200) times, lists more than 20 000 files, or uses ZIP64. Measured by really inflating it, not from the sizes in the headers. | `{ inflated, limit, reason: 'total' \| 'ratio' \| 'entries' \| 'zip64', entry? }` |
+| `ARCHIVE_INVALID` | docx, xlsx, pptx | The zip is malformed or read differently by different engines: data before or after the archive (a truncated end record included), offsets outside the file, entry counts that disagree, a local header that contradicts the central directory (method, flags, name, sizes), a part whose deflate data stops early or has extra bytes, overlapping entries, an absurd file name, or a split archive. | `{ reason }` |
 | `XLSX_TOO_LARGE` | xlsx | An OpenDocument spreadsheet repeats cells more than 2 million times (a tiny file can describe billions of cells), which would freeze the tab. | `{ maxCells }` |
 | `DOMException` (`name: 'AbortError'`) | The render was cancelled via `signal`. | Ignore. |
 | `Error` (generic) | Network/`fetch` failure, corrupt file, or engine error. | Retry / show the message. |
@@ -1214,6 +1224,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
 ## Security
 
 - **Everything is client-side.** Files are never uploaded; nothing leaves the browser.
+- **Office files are zip archives, and archives can be bombs.** Before the Word, PowerPoint or spreadsheet engine sees a `.docx`, `.pptx`, `.xlsx` (`.xlsm`, `.xlsb`, `.ods`, …) the library walks the zip's central directory itself (entry count, name lengths and offsets are bounds-checked; overlapping entries, ZIP64 and split archives are refused) and cross-checks it against every local header, because the engines read a zip differently (SheetJS takes the method and sizes from the local header and inflates to the end of the stream; JSZip trusts the central directory and finds the end record anywhere in the file): files whose headers disagree, whose entry counts differ, that have data before the archive, or whose deflate data does not end exactly where the directory says are refused as `ARCHIVE_INVALID`, so every engine reads what was measured. It then inflates every part just to count the bytes it really produces, keeping nothing. The sizes in the zip headers are never trusted, only used to refuse early. It stops and rejects with `RenderError` `ARCHIVE_TOO_LARGE` the moment the real total passes `limits.maxUncompressedBytes` (default 1 GiB), a part past 10 MB expands more than `limits.maxCompressionRatio` (default 200) times, or the archive lists more than 20 000 files; a malformed directory is `ARCHIVE_INVALID`. The check uses the browser's native `DecompressionStream('deflate-raw')` and falls back to a small built-in decoder where it is missing or lenient about stream ends (older browsers, Node). In Chrome it inflates around 500 MB/s: a 27 MB `.xlsx` that unpacks to 192 MB is checked in about 0.3 s (SheetJS then needs about 23 s to parse it) and a 30 MB `.docx` of images in about 0.02 s. Non-zip input (legacy `.xls`, CSV, flat XML) is skipped (a spreadsheet is only read as a zip when it starts with `PK`, as SheetJS does; other input with no end-of-central-directory record is not an archive). `<DocViewer limits={{ maxUncompressedBytes: 2 * 1024 ** 3 }} />` or `renderDocument({ limits })` change the limits; an EPUB reads the same option for its book-wide budget (200 MB and ratio 150 by default). Opening a file on purpose built to stay just under the limits can still cost up to about 2 s of inflating before it is accepted or refused.
 - **EPUB is untrusted markup.** Chapters are parsed inertly, sanitized with DOMPurify (no scripts, frames, forms, `<style>`/`<link>`, or event handlers), stripped of the book's CSS and inline styles, and walked a second time: images resolve only from inside the zip (object URLs, revoked on destroy) and anything remote, unresolvable or using `url(...)` is removed; zip paths are percent-decoded and refused when they climb out of the archive; links open `http(s)`/`mailto` in a new tab with `rel="noopener noreferrer"` and every other scheme is dropped; element ids are namespaced per chapter. Archives are inflated through a counting stream that ignores the sizes in the zip headers: an entry is abandoned as soon as it passes its limit or an implausible compression ratio, and the whole book is capped at 200 MB inflated (a decompression bomb gets a placeholder and an `epub/size-limit` warning, not a frozen tab). If DOMPurify can't be loaded the book is shown as plain text.
 - **RTF becomes DOM, never markup.** The parser is iterative (deep nesting or a huge `\bin` length can't hang or overflow it), the page is built with `createElement`/`textContent` only, and links are limited to `http`, `https` and `mailto`.
 - **TIFF files are bounds-checked before decoding.** The image directory is read by the library itself with every count, offset and dimension validated (utif2's own parser is only given validated pixel data), so a hostile file can't ask for billions of values or a gigapixel canvas; the total tag data read, the number of directories visited and overlapping directories/value ranges are capped across the whole file, not per tag.

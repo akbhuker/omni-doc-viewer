@@ -2,6 +2,7 @@ import { RenderError, type Renderer } from '../../types'
 import { createVirtualTable, scrollParent, type CellInfo, type TableSource, type VirtualTable } from '../../table/VirtualTable'
 import { tablePrintHtml } from '../../table/print'
 import { assertOdsSize } from './ods'
+import { assertArchiveSafe } from '../../zip-guard'
 import { joinPages, rowsToTsv } from '../../text-extract'
 import { createFillResolver } from './style'
 import { readFrozenPanes, type FrozenPane } from './frozen'
@@ -256,7 +257,8 @@ function sheetSource(
   return { source, truncated, hidden, locate }
 }
 
-export const render: Renderer = async ({ container, bytes, options, warn }) => {
+export const render: Renderer = async ({ container, bytes, options, warn, signal }) => {
+  await assertArchiveSafe(bytes, 'xlsx', options.limits, { signal })
   const XLSX: any = await import('@e965/xlsx')
   const maxRows = options.xlsx?.maxRows ?? DEFAULT_MAX_ROWS
   assertOdsSize(XLSX, bytes)

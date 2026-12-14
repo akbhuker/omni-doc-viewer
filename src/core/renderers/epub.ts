@@ -1,5 +1,5 @@
 import type JSZip from 'jszip'
-import { RenderError, type Renderer, type RendererInput } from '../types'
+import { RenderError, type ArchiveLimits, type Renderer, type RendererInput } from '../types'
 import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from '../encoding'
 import { loadSanitizer } from '../sanitize'
@@ -126,9 +126,12 @@ interface ZipIndex {
   used: number
   /** The budget ran out and something was left unread. */
   exhausted: boolean
+  /** Book-wide budget and ratio limit: `EPUB_LIMITS` unless the caller set `RenderOptions.limits`. */
+  totalBytes: number
+  maxRatio: number
 }
 
-function indexZip(zip: JSZip): ZipIndex {
+function indexZip(zip: JSZip, limits?: ArchiveLimits): ZipIndex {
   const exact = new Map<string, JSZip.JSZipObject>()
   const folded = new Map<string, JSZip.JSZipObject>()
   for (const [name, entry] of Object.entries(zip.files)) {
@@ -136,7 +139,14 @@ function indexZip(zip: JSZip): ZipIndex {
     exact.set(name, entry)
     if (!folded.has(name.toLowerCase())) folded.set(name.toLowerCase(), entry)
   }
-  return { exact, folded, used: 0, exhausted: false }
+  return {
+    exact,
+    folded,
+    used: 0,
+    exhausted: false,
+    totalBytes: limits?.maxUncompressedBytes ?? EPUB_LIMITS.totalBytes,
+    maxRatio: limits?.maxCompressionRatio ?? EPUB_LIMITS.maxRatio,
+  }
 }
 
 const find = (idx: ZipIndex, path: string | undefined): JSZip.JSZipObject | undefined =>
@@ -174,9 +184,9 @@ function readBytes(idx: ZipIndex, entry: JSZip.JSZipObject, limit: number): Prom
   const info = (entry as any)._data as { uncompressedSize?: number; compressedSize?: number } | undefined
   const declaredOut = Number(info?.uncompressedSize) || 0
   const compressed = Number(info?.compressedSize) || 0
-  const ratioBad = (out: number): boolean => compressed > 0 && out > EPUB_LIMITS.ratioFloor && out / compressed > EPUB_LIMITS.maxRatio
+  const ratioBad = (out: number): boolean => compressed > 0 && out > EPUB_LIMITS.ratioFloor && out / compressed > idx.maxRatio
   if (declaredOut > limit || ratioBad(declaredOut)) return Promise.resolve(undefined)
-  const room = EPUB_LIMITS.totalBytes - idx.used
+  const room = idx.totalBytes - idx.used
   if (room <= 0) {
     idx.exhausted = true
     return Promise.resolve(undefined)
@@ -199,7 +209,7 @@ function readBytes(idx: ZipIndex, entry: JSZip.JSZipObject, limit: number): Prom
       idx.used += chunk.length
       // The book-wide total is checked on every chunk: several entries inflate at once (images),
       // so a budget measured when this read started could be spent by the others meanwhile.
-      const overBudget = idx.used > EPUB_LIMITS.totalBytes
+      const overBudget = idx.used > idx.totalBytes
       if (size > allowed || overBudget || ratioBad(size)) {
         if (overBudget || size > room) idx.exhausted = true
         helper.pause()
@@ -361,7 +371,7 @@ export const render: Renderer = async (input: RendererInput) => {
     throw invalid('This file is not a valid EPUB (it is not a readable zip archive).', { cause: String(err) })
   }
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-  const idx = indexZip(zip)
+  const idx = indexZip(zip, options.limits)
   if (idx.exact.size > MAX_ENTRIES) throw invalid('This EPUB contains too many files.')
 
   await assertReadable(idx)

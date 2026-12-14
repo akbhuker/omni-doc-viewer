@@ -253,6 +253,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     xlsx,
     html,
     code,
+    limits,
   },
   ref,
 ): ReactElement {
@@ -302,6 +303,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     xlsx,
     html,
     code,
+    limits,
     theme,
     initialZoom,
     gestures,
