@@ -220,6 +220,12 @@ Tips:
   Build a **minimal fixture** in `scripts/lib/samples.mjs` / `scripts/make-fixtures.mjs`
   (we generate PDFs, DOCX, XLSX and PPTX programmatically) or mutate an
   existing sample in the test with JSZip to reproduce the broken structure.
+- Performance tests need big files: `makeLargeDocx()` (300 pages with pictures) and
+  `makeLargePptx()` (200 slides with pictures and charts) in `scripts/lib/samples.mjs`
+  are written to `test/fixtures/generated/` by `pnpm fixtures` (about 5 MB and 30 MB,
+  git-ignored, ~15 s). Don't assert absolute milliseconds (machines differ): measure the
+  same file with the optimisation switched off in the same test and compare, as
+  `test/browser/office.perf.test.ts` does.
 - Name tests after the behaviour: `it('hides sheets flagged hidden in the workbook')`,
   not `it('works')`.
 

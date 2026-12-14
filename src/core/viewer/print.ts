@@ -210,6 +210,14 @@ const DOCX_PRINT_CSS = ['odv-docx-content-wrapper', 'docx-wrapper']
   )
   .join('')
 
+/**
+ * Pages and slides are `content-visibility:auto` on screen, so the browser
+ * can skip the ones far from the viewport. A printout has no viewport: lay
+ * out and paint all of them.
+ */
+const PRINT_VISIBLE_CSS =
+  '.odv-print section,.odv-print .pptx-preview-slide-wrapper{content-visibility:visible!important;contain-intrinsic-size:none!important}'
+
 /** Write `content` into a hidden iframe, wait for its images, and print it. */
 function printInFrame(input: FrameInput): void {
   const { content, naturalW, naturalH } = input
@@ -248,6 +256,7 @@ function printInFrame(input: FrameInput): void {
       `.odv-print{zoom:${fit};position:relative}.odv-print .odv-pptx{display:block}` +
       `.odv-print .pptx-preview-slide-wrapper{break-inside:avoid;page-break-inside:avoid}` +
       DOCX_PRINT_CSS +
+      PRINT_VISIBLE_CSS +
       `</style></head><body><div class="odv-print">${content}</div>${input.fixedWatermark ? WATERMARK_FIXED_HTML : ''}</body></html>`,
   )
   cw.document.close()
