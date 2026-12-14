@@ -469,9 +469,9 @@ export async function makeImagePptx() {
   pptx.layout = 'LAYOUT_WIDE'
   const s = pptx.addSlide()
   s.addText('Deck with an image', { x: 0.5, y: 0.3, w: 12, h: 0.8, fontSize: 28, bold: true })
-  // 2×2 red PNG.
+  // 2×2 red PNG (every chunk CRC valid: Firefox refuses to decode a PNG with a bad one, Chrome does not).
   const png =
-    'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DwHwyBLBAJAGLbBv0QwdWSAAAAAElFTkSuQmCC'
+    'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=='
   s.addImage({ data: png, x: 1, y: 1.5, w: 4, h: 4 })
   const raw = await pptx.write({ outputType: 'nodebuffer' })
   return sanitizePptx(raw)

@@ -243,8 +243,9 @@ describe('selection and copy (real events)', () => {
     const ev = new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true })
     grid().dispatchEvent(ev)
     expect(ev.defaultPrevented).toBe(true)
-    expect(dt.getData('text/plain')).toBe('r2c1\tr2c2\nr3c1\tr3c2')
-    expect(dt.getData('text/html')).toContain('<td>r3c2</td>')
+    // `ev.clipboardData`, not `dt`: Firefox hands the handler a copy of the DataTransfer given to the constructor.
+    expect(ev.clipboardData!.getData('text/plain')).toBe('r2c1\tr2c2\nr3c1\tr3c2')
+    expect(ev.clipboardData!.getData('text/html')).toContain('<td>r3c2</td>')
   })
 
   it('Ctrl+A then copy returns every row, including those never rendered', async () => {
@@ -254,9 +255,9 @@ describe('selection and copy (real events)', () => {
     grid().focus()
     const e = key('a', { ctrlKey: true })
     expect(e.defaultPrevented).toBe(true)
-    const dt = new DataTransfer()
-    grid().dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }))
-    const lines = dt.getData('text/plain').split('\n')
+    const ev = new ClipboardEvent('copy', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true })
+    grid().dispatchEvent(ev)
+    const lines = ev.clipboardData!.getData('text/plain').split('\n') // not the constructor's DataTransfer: Firefox copies it
     expect(lines).toHaveLength(3000)
     expect(lines[2999]).toBe('r2999c0\tr2999c1\tr2999c2')
     expect(box!.querySelectorAll('tbody tr[data-row]').length).toBeLessThan(150)

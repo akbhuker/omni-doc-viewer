@@ -6,8 +6,10 @@ import { playwright } from '@vitest/browser-playwright'
  *  - unit:    pure functions, Node environment (detection, parsers, indexes)
  *  - dom:     renderers / viewer controller / React components in happy-dom
  *  - browser: real engines (pdf.js, docx-preview, SheetJS, pptx-preview) in
- *             headless Chromium. Run with `pnpm test:browser` after
- *             `pnpm exec playwright install chromium` and `pnpm samples`.
+ *             headless Chromium, Firefox and WebKit (Safari's engine). Run with
+ *             `pnpm test:browser` after `pnpm exec playwright install chromium firefox webkit`
+ *             and `pnpm samples`. To run one engine: `pnpm test:browser:firefox`
+ *             (or :chromium / :webkit), which passes vitest's `--browser` filter.
  *
  * `pnpm test` runs unit + dom only (see package.json), so contributors without
  * a browser download still get a fast, complete local loop.
@@ -42,7 +44,15 @@ export default defineConfig({
             // long names (data: URLs) can't break the run.
             screenshotFailures: false,
             provider: playwright(),
-            instances: [{ browser: 'chromium' }],
+            commands: {
+              // Playwright's Page API works in all three engines (the raw DevTools `cdp()` is Chromium-only).
+              // Emulates the `print` / `screen` media type for the whole page, iframes included; null resets it.
+              // Typed in test/browser/commands.d.ts.
+              emulateMedia: async (ctx: { page: { emulateMedia(o: { media: 'print' | 'screen' | null }): Promise<void> } }, media: 'print' | 'screen' | null) => {
+                await ctx.page.emulateMedia({ media })
+              },
+            },
+            instances: [{ browser: 'chromium' }, { browser: 'firefox' }, { browser: 'webkit' }],
           },
         },
       },

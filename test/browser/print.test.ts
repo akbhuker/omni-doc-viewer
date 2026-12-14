@@ -182,7 +182,8 @@ describe('print frame layout (real browser)', () => {
     const v = await open(sampleMdUrl)
     const out = await printOf(v, (doc) => {
       const cs = getComputedStyle(doc.body)
-      return { clone: cs.getPropertyValue('box-decoration-break'), pad: cs.paddingTop }
+      return { // Safari exposes the property only under its prefix.
+      clone: cs.getPropertyValue('box-decoration-break') || cs.getPropertyValue('-webkit-box-decoration-break'), pad: cs.paddingTop }
     })
     expect(out.clone).toBe('clone')
     expect(parseFloat(out.pad)).toBeGreaterThan(40) // 12mm

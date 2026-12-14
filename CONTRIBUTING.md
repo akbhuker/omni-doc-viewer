@@ -94,7 +94,7 @@ omni-doc-viewer/
 ├─ test/
 │  ├─ unit/                    # pure functions, Node (detection, parsers…)
 │  ├─ dom/                     # renderers + React components in happy-dom
-│  ├─ browser/                 # real engines in headless Chromium (Playwright)
+│  ├─ browser/                 # real engines in headless Chromium, Firefox and WebKit (Playwright)
 │  ├─ helpers/                 # shared test utilities (fake renderer, hostile Word/PowerPoint builders…)
 │  └─ setup.dom.ts             # polyfills for the dom project
 ├─ demo/                       # Vite playground (deployed to GitHub Pages)
@@ -152,10 +152,22 @@ pnpm verify      # lint + typecheck + unit/dom tests — should pass
 Optional, for the real-browser tests (recommended if you touch a renderer):
 
 ```bash
-pnpm exec playwright install chromium   # one-time ~150 MB download
-pnpm samples                            # generate the sample documents the tests render
-pnpm test:browser
+pnpm exec playwright install chromium firefox webkit   # one-time, a few hundred MB
+pnpm samples                                           # generate the sample documents the tests render
+pnpm test:browser                                      # runs on Chromium, Firefox and WebKit
 ```
+
+The browser tests run in **three engines** (Chromium = Chrome/Edge, Firefox, and
+WebKit = Safari's engine) because the same code can behave differently in each.
+Each engine runs the whole suite, so `pnpm test:browser` takes a few minutes.
+While you are iterating you can run just one:
+
+```bash
+pnpm test:browser:chromium    # or :firefox / :webkit
+```
+
+If you only want one engine locally, install only that one
+(`pnpm exec playwright install firefox`) and use its script. CI always runs all three.
 
 ---
 
@@ -198,7 +210,7 @@ Pick the right test project:
 |---|---|---|---|
 | `unit` | Node | pure functions: detection, parsers, string/byte helpers | `test/unit/*.test.ts` |
 | `dom` | happy-dom | renderers that only need a DOM, React components, download/print | `test/dom/*.test.{ts,tsx}` |
-| `browser` | headless Chromium | anything that needs a real engine: pdf.js, docx-preview, SheetJS, pptx-preview, canvas; also real layout, `content-visibility`, DOMPurify and timing (code/text views, Markdown fences) | `test/browser/*.test.ts` |
+| `browser` | headless Chromium, Firefox and WebKit | anything that needs a real engine: pdf.js, docx-preview, SheetJS, pptx-preview, canvas; also real layout, `content-visibility`, DOMPurify and timing (code/text views, Markdown fences) | `test/browser/*.test.ts` |
 
 Tips:
 
@@ -217,9 +229,26 @@ Tips:
 pnpm test                                  # unit + dom (fast, no browser needed)
 pnpm test:watch                            # same, re-runs on save
 pnpm exec vitest run --project dom test/dom/docx.test.ts   # one file
-pnpm test:browser                          # real engines in Chromium (see Step 2)
+pnpm test:browser                          # real engines in Chromium, Firefox and WebKit (see Step 2)
+pnpm test:browser:firefox                  # the same suite in one engine (or :chromium / :webkit)
 pnpm exec vitest run --project browser -t "pptx"           # filter by test name
+pnpm exec vitest run --project browser --browser.name=webkit test/browser/zoom.test.ts   # one file, one engine
 ```
+
+#### When a browser test fails in only one engine
+
+That usually means a real difference between browsers, which is exactly what the
+three-engine run is for. First work out which kind it is:
+
+- **The library is wrong** for that browser (a feature the engine lacks or does
+  differently). Fix `src/`, with a test that fails before the fix.
+- **The test assumed one browser** (an exact pixel size, a Chrome-only API, a
+  timing). Make the test robust. If a feature truly doesn't exist in an engine, use
+  `it.skipIf(<condition>)` **with a comment saying why**, and list the gap in the
+  README's *Browser support* section. Never skip a test without a stated reason.
+- **Chrome-only test tools:** Playwright's raw DevTools session (`cdp()`) works only
+  in Chromium. Use a command registered in `vitest.config.ts` under `browser.commands` (for
+  example `commands.emulateMedia('print')`), which works in all three.
 
 ### Trying it in the demo
 
@@ -478,7 +507,7 @@ to store or renew. One-time setup on npmjs.com: package **omni-doc-viewer** →
 | Problem | Fix |
 |---|---|
 | `ERR_PNPM_ADDING_TO_ROOT` when running `pnpm add` | This is a workspace (library + demo). Add `-w` for root deps: `pnpm add -w -D <pkg>`; for the demo: `pnpm --filter omni-doc-viewer-demo add <pkg>`. |
-| `pnpm test:browser` fails with "browser not found" | Run `pnpm exec playwright install chromium` once. |
+| `pnpm test:browser` fails with "browser not found" or "Executable doesn't exist" | Run `pnpm exec playwright install chromium firefox webkit` once (and again after Playwright is upgraded). To use just one engine, install it and run `pnpm test:browser:<engine>`. |
 | Browser tests can't find `sample.pdf` etc. | Run `pnpm samples` to generate them. |
 | Commit rejected by the `commit-msg` hook | Your message isn't a Conventional Commit. `git commit --amend` and use `type(scope): description`. |
 | Hooks don't run at all | They're installed by `pnpm install` (via Husky). Re-run it, and make sure you're inside a git checkout. |
