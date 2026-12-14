@@ -24,7 +24,23 @@ export interface EpubSpec {
   title?: string
   /** Content directory of the OPF, default `OEBPS`. */
   opfPath?: string
+  /** Full EPUB 3 navigation document, stored in the manifest with `properties="nav"` (not in the spine). */
+  navXml?: string
+  /** Zip path of the navigation document, default `<opf dir>nav.xhtml`. */
+  navPath?: string
+  /** Full EPUB 2 NCX, stored in the manifest and referenced by `<spine toc>`. */
+  ncxXml?: string
+  /** Zip path of the NCX, default `<opf dir>toc.ncx`. */
+  ncxPath?: string
 }
+
+/** An EPUB 3 navigation document around `inner` (default: one `<nav epub:type="toc">`). */
+export const navDocument = (inner: string, type = 'toc'): string =>
+  `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="${type}">${inner}</nav></body></html>`
+
+/** An NCX document whose navMap is `points` (`<navPoint>` markup). */
+export const ncxDocument = (points: string): string =>
+  `<?xml version="1.0" encoding="utf-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>Book</text></docTitle><navMap>${points}</navMap></ncx>`
 
 const wrap = (body: string, title = 'Chapter') =>
   body.trimStart().startsWith('<?xml') || body.trimStart().toLowerCase().startsWith('<html')
@@ -73,10 +89,20 @@ export async function makeEpub(spec: EpubSpec): Promise<Uint8Array> {
     const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
     items.push(`<item id="f${n++}" href="${rel(path)}" media-type="${IMAGE_TYPES[ext] ?? 'application/octet-stream'}"/>`)
   }
+  if (spec.navXml !== undefined) {
+    const path = spec.navPath ?? `${dir}nav.xhtml`
+    zip.file(path, spec.navXml)
+    items.push(`<item id="nav" href="${rel(path)}" media-type="application/xhtml+xml" properties="nav"/>`)
+  }
+  if (spec.ncxXml !== undefined) {
+    const path = spec.ncxPath ?? `${dir}toc.ncx`
+    zip.file(path, spec.ncxXml)
+    items.push(`<item id="ncx" href="${rel(path)}" media-type="application/x-dtbncx+xml"/>`)
+  }
   if (!spec.omitOpf) {
     zip.file(
       opfPath,
-      `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${spec.title ?? 'Test Book'}</dc:title><dc:identifier id="id">urn:uuid:1</dc:identifier><dc:language>en</dc:language></metadata><manifest>${items.join('')}</manifest><spine>${itemrefs.join('')}</spine></package>`,
+      `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${spec.title ?? 'Test Book'}</dc:title><dc:identifier id="id">urn:uuid:1</dc:identifier><dc:language>en</dc:language></metadata><manifest>${items.join('')}</manifest><spine${spec.ncxXml !== undefined ? ' toc="ncx"' : ''}>${itemrefs.join('')}</spine></package>`,
     )
   }
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })

@@ -4,6 +4,8 @@ import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from '../encoding'
 import { loadSanitizer } from '../sanitize'
 import { ensureStyles } from '../styles'
+import { cleanTitle, createDomOutline } from '../outline'
+import { createEpubOutline, parseNavDocument, parseNcx, type TocNode, type TocTarget } from './epub-outline'
 
 /**
  * EPUB reader: container.xml -> OPF -> spine; every linear spine item becomes
@@ -27,6 +29,7 @@ const MAX_ENTRIES = 50_000
 const MAX_SPINE = 3000
 const MAX_CHAPTER_BYTES = 8_000_000
 const MAX_IMAGE_BYTES = 25_000_000
+const MAX_TOC_BYTES = 4_000_000
 
 const FONT_EXT = /\.(?:ttf|otf|ttc|woff2?|eot)$/i
 /** Font obfuscation schemes (the key is public, they don't protect content). */
@@ -269,13 +272,23 @@ interface ManifestItem {
   id: string
   path: string
   mediaType: string
+  properties: string
 }
 
 interface Chapter {
   path: string
 }
 
-async function readPackage(idx: ZipIndex): Promise<{ chapters: Chapter[]; dropped: number; mediaTypes: Map<string, string> }> {
+interface Package {
+  chapters: Chapter[]
+  dropped: number
+  mediaTypes: Map<string, string>
+  /** Zip paths of the EPUB 3 navigation document and the EPUB 2 NCX, when the package declares them. */
+  nav?: string
+  ncx?: string
+}
+
+async function readPackage(idx: ZipIndex): Promise<Package> {
   const containerEntry = find(idx, 'META-INF/container.xml')
   if (!containerEntry) throw invalid('This EPUB has no META-INF/container.xml.')
   const containerBytes = await readBytes(idx, containerEntry, 1_000_000)
@@ -299,7 +312,7 @@ async function readPackage(idx: ZipIndex): Promise<{ chapters: Chapter[]; droppe
     const path = resolveZipPath(opfPath, href)
     if (path === undefined) continue // remote or outside the zip
     const mediaType = (item.getAttribute('media-type') ?? '').toLowerCase()
-    manifest.set(id, { id, path, mediaType })
+    manifest.set(id, { id, path, mediaType, properties: (item.getAttribute('properties') ?? '').toLowerCase() })
     mediaTypes.set(path.toLowerCase(), mediaType)
   }
 
@@ -319,7 +332,11 @@ async function readPackage(idx: ZipIndex): Promise<{ chapters: Chapter[]; droppe
     if ((ref.getAttribute('linear') ?? 'yes').toLowerCase() !== 'no') linear.push(chapter)
   }
   const chapters = (linear.length > 0 ? linear : all).slice(0, MAX_SPINE)
-  return { chapters, dropped, mediaTypes }
+  const items = Array.from(manifest.values())
+  const nav = items.find((i) => i.properties.split(/\s+/).includes('nav'))
+  const spineToc = manifest.get(byLocal(opf, 'spine')[0]?.getAttribute('toc') ?? '')
+  const ncx = spineToc ?? items.find((i) => i.mediaType === 'application/x-dtbncx+xml')
+  return { chapters, dropped, mediaTypes, nav: nav?.path, ncx: ncx?.path }
 }
 
 /** Plain text of a parsed chapter (used when the sanitizer is unavailable): no markup is ever inserted. */
@@ -375,7 +392,7 @@ export const render: Renderer = async (input: RendererInput) => {
   if (idx.exact.size > MAX_ENTRIES) throw invalid('This EPUB contains too many files.')
 
   await assertReadable(idx)
-  const { chapters, dropped, mediaTypes } = await readPackage(idx)
+  const { chapters, dropped, mediaTypes, nav: navPath, ncx: ncxPath } = await readPackage(idx)
   if (dropped > 0) warn({ code: 'epub/missing-chapters', message: `${dropped} spine item(s) point at missing or unsupported files and were skipped.` })
   if (chapters.length === 0) throw invalid('This EPUB has no readable chapters.')
 
@@ -593,6 +610,32 @@ export const render: Renderer = async (input: RendererInput) => {
   }
 
   wrapper.appendChild(sections)
+
+  // Outline: the book's own table of contents (nav document, then NCX), else the headings of the pages.
+  async function readToc(path: string | undefined, parse: (text: string) => TocNode[]): Promise<TocNode[]> {
+    const entry = find(idx, path)
+    const data = entry ? await readBytes(idx, entry, MAX_TOC_BYTES) : undefined
+    try {
+      return data ? parse(decodeText(data)) : []
+    } catch {
+      return []
+    }
+  }
+  const resolverFor = (base: string) => (href: string): TocTarget | undefined => {
+    const value = href.trim()
+    const path = value.startsWith('#') ? base : resolveZipPath(base, value)
+    const page = path === undefined ? undefined : pageByPath.get(path.toLowerCase())
+    if (page === undefined) return undefined
+    const hash = value.indexOf('#')
+    return { page, fragment: hash >= 0 ? value.slice(hash + 1) : '' }
+  }
+  let outline = navPath ? createEpubOutline(await readToc(navPath, parseNavDocument), resolverFor(navPath), pages) : undefined
+  if (!outline && ncxPath) outline = createEpubOutline(await readToc(ncxPath, parseNcx), resolverFor(ncxPath), pages)
+  outline ??= createDomOutline(
+    pages.flatMap((page, i) =>
+      Array.from(page.querySelectorAll('h1,h2')).map((h) => ({ title: cleanTitle(h.textContent), level: Number(h.localName.slice(1)), page: i + 1, element: h })),
+    ),
+  )
   if (idx.exhausted) warn({ code: 'epub/size-limit', message: 'This book inflates to more data than the viewer will read, so some content was left out.' })
 
   // Internal links: hand the page to the viewer, then bring the anchor into view.
@@ -621,6 +664,7 @@ export const render: Renderer = async (input: RendererInput) => {
     meta: { type: 'epub', pageCount: pages.length },
     pages,
     search: createDomSearchProvider({ root: wrapper, pages }),
+    outline,
     destroy() {
       wrapper.removeEventListener('click', onClick)
       for (const u of created) URL.revokeObjectURL(u)
