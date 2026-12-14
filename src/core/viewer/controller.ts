@@ -1,4 +1,5 @@
 import { renderDocument } from '../render'
+import { resolveMessages } from '../messages'
 import { type DocSource, type OutlineItem, type RenderResult, type SearchOptions } from '../types'
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from './constants'
 import { downloadDocument } from './download'
@@ -295,6 +296,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
         onNavigate: (page) => goToPage(page),
         theme: overrides?.theme ?? options.theme,
         styleNonce: options.styleNonce,
+        messages: resolveMessages(options.messages, overrides?.messages),
       })
       if (controller.signal.aborted || destroyed) {
         r.destroy()
@@ -674,6 +676,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
       return load(lastSource, lastOverrides)
     },
     getResult: () => result,
+    getMessages: () => resolveMessages(options.messages, lastOverrides?.messages),
 
     goToPage,
     nextPage: () => goToPage(state().page + 1),

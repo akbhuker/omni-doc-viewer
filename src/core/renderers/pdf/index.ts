@@ -1,4 +1,5 @@
 import { RenderError, type PdfPasswordReason, type Renderer } from '../../types'
+import { resolveMessages } from '../../messages'
 import { joinPages, pdfItemsText } from '../../text-extract'
 import { injectPdfLayerStyles } from './css'
 import { createLinkService } from './links'
@@ -25,6 +26,7 @@ async function loadPdfjs(legacy?: boolean): Promise<any> {
 
 export const render: Renderer = async ({ container, bytes, options, signal, warn }) => {
   const tuning = options.pdf ?? {}
+  const messages = resolveMessages(options.messages)
   const pdfjs: any = await loadPdfjs(tuning.legacy)
 
   const worker = await configureWorker(pdfjs, {
@@ -185,7 +187,7 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
     pageEl.style.background = 'var(--odv-page-bg, #fff)'
     pageEl.style.boxShadow = 'var(--odv-page-shadow, 0 1px 4px rgba(0,0,0,0.18))'
     pageEl.setAttribute('role', 'region')
-    pageEl.setAttribute('aria-label', `Page ${pageNum}`)
+    pageEl.setAttribute('aria-label', messages.pageLabel(pageNum))
     pageEl.dataset.odvPage = String(pageNum)
     const st: PageState = {
       el: pageEl,

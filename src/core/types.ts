@@ -1,3 +1,5 @@
+import type { RenderMessages } from './messages'
+
 /**
  * The document formats this package can render fully client-side.
  */
@@ -334,6 +336,11 @@ export interface RenderOptions extends RenderTuning {
   theme?: 'light' | 'dark' | 'auto'
   /** CSP nonce applied to every `<style>` element the library injects. */
   styleNonce?: string
+  /**
+   * Translations of the strings renderers put on the page (notices, accessible
+   * names, in-page fallbacks). Missing keys keep the English defaults.
+   */
+  messages?: Partial<RenderMessages>
   /** Called if rendering fails. The returned promise also rejects. */
   onError?: (error: Error) => void
   /**

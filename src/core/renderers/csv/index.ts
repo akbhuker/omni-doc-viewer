@@ -1,4 +1,5 @@
 import { type Renderer } from '../../types'
+import { resolveMessages } from '../../messages'
 import { decodeText } from '../text'
 import { createVirtualTable, type TableSource } from '../../table/VirtualTable'
 import { createTableSearchProvider } from '../../table/search'
@@ -13,6 +14,7 @@ export const DEFAULT_MAX_ROWS = 200_000
 /** Render CSV/TSV as a virtualized table with a sticky header. */
 export const render: Renderer = async ({ container, bytes, options, warn }) => {
   const text = decodeText(bytes)
+  const m = resolveMessages(options.messages)
   const delimiter = options.csv?.delimiter ?? sniffDelimiter(text)
   const maxRows = options.csv?.maxRows ?? DEFAULT_MAX_ROWS
   // +1 so the header doesn't count against the row cap.
@@ -39,12 +41,12 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   const wrapper = document.createElement('div')
   wrapper.className = 'odv-csv'
   container.appendChild(wrapper)
-  const table = createVirtualTable(wrapper, source, { ariaLabel: 'CSV data' })
+  const table = createVirtualTable(wrapper, source, { ariaLabel: m.csvData })
   if (truncated) {
     const notice = document.createElement('div')
     notice.className = 'odv-table-notice'
     notice.setAttribute('role', 'note')
-    notice.textContent = `Showing first ${truncated.rows.toLocaleString()} of ${truncated.total.toLocaleString()} rows`
+    notice.textContent = m.rowsShown(truncated.rows, truncated.total, m.locale)
     wrapper.appendChild(notice)
   }
 
@@ -56,7 +58,7 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
     getText: async (page) => (page === undefined || page === 1 ? rowsToTsv([...(header ? [header] : []), ...body], colCount) : ''),
     getPrintHtml: () =>
       tablePrintHtml(source, {
-        notice: truncated ? `Showing first ${truncated.rows.toLocaleString()} of ${truncated.total.toLocaleString()} rows` : undefined,
+        notice: truncated ? m.rowsShown(truncated.rows, truncated.total, m.locale) : undefined,
       }),
     destroy() {
       table.destroy()

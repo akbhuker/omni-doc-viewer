@@ -1,4 +1,5 @@
 import { type Renderer } from '../types'
+import { resolveMessages } from '../messages'
 
 /** Sniff an image MIME type from the leading bytes (falls back to PNG). */
 function imageMime(bytes: Uint8Array): string {
@@ -20,7 +21,7 @@ function imageMime(bytes: Uint8Array): string {
  * Render a raster or vector image. The bytes are wrapped in a Blob URL (so even
  * large images aren't base64-inflated) and shown centered, scaled to fit.
  */
-export const render: Renderer = async ({ container, bytes, signal }) => {
+export const render: Renderer = async ({ container, bytes, signal, options }) => {
   const blob = new Blob([bytes.slice()], { type: imageMime(bytes) })
   const url = URL.createObjectURL(blob)
 
@@ -35,7 +36,7 @@ export const render: Renderer = async ({ container, bytes, signal }) => {
   const img = document.createElement('img')
   img.className = 'odv-image-img'
   img.src = url
-  img.alt = 'Image document'
+  img.alt = resolveMessages(options.messages).imageAlt
   img.style.maxWidth = 'var(--odv-page-max-width, 100%)'
   img.style.height = 'auto'
   img.style.boxShadow = 'var(--odv-page-shadow, 0 1px 4px rgba(0,0,0,0.18))'

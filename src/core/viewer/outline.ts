@@ -3,9 +3,9 @@ import type { OutlineItem } from '../types'
 import type { ViewerController } from './types'
 
 export interface OutlineTreeLabels {
-  /** Accessible name of the tree. Default "Document outline". */
+  /** Accessible name of the tree. Default: the controller's `outlineLabel` message ("Document outline"). */
   label?: string
-  /** Shown for an entry without a title. Default "Untitled". */
+  /** Shown for an entry without a title. Default: the controller's `outlineUntitled` message ("Untitled"). */
   untitled?: string
 }
 
@@ -67,8 +67,9 @@ interface Node {
  */
 export function createOutlineTree(controller: ViewerController, opts: OutlineTreeOptions): OutlineTree {
   const { container } = opts
-  const label = opts.labels?.label ?? 'Document outline'
-  const untitled = opts.labels?.untitled ?? 'Untitled'
+  const messages = controller.getMessages()
+  const label = opts.labels?.label ?? messages.outlineLabel
+  const untitled = opts.labels?.untitled ?? messages.outlineUntitled
   ensureStyles('odv-outline-styles', OUTLINE_CSS)
   container.classList.add('odv-outline')
 

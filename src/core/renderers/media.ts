@@ -1,10 +1,11 @@
 import { type Renderer } from '../types'
+import { resolveMessages } from '../messages'
 
 const VIDEO_MIME: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', ogv: 'video/ogg' }
 const AUDIO_MIME: Record<string, string> = { mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', opus: 'audio/ogg' }
 
 /** Video and audio via the browser's native players, from a Blob URL. */
-export const render: Renderer = async ({ container, bytes, type: docType, filename, mime }) => {
+export const render: Renderer = async ({ container, bytes, type: docType, filename, mime, options }) => {
   const ext = (filename ?? '').split('.').pop()?.toLowerCase() ?? ''
   const isVideo = docType === 'video' || (docType !== 'audio' && (ext in VIDEO_MIME || !!mime?.startsWith('video/')))
   const type = mime ?? (isVideo ? VIDEO_MIME[ext] ?? 'video/mp4' : AUDIO_MIME[ext] ?? 'audio/mpeg')
@@ -29,7 +30,7 @@ export const render: Renderer = async ({ container, bytes, type: docType, filena
     el.style.maxWidth = '640px'
   }
   el.setAttribute('src', url)
-  el.setAttribute('aria-label', filename ?? (isVideo ? 'Video' : 'Audio'))
+  el.setAttribute('aria-label', filename ?? (isVideo ? resolveMessages(options.messages).videoLabel : resolveMessages(options.messages).audioLabel))
   wrapper.appendChild(el)
   container.appendChild(wrapper)
 

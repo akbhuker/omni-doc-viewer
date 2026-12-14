@@ -1,4 +1,5 @@
 import { RenderError, type Renderer } from '../../types'
+import { resolveMessages } from '../../messages'
 import { createVirtualTable, scrollParent, type CellInfo, type TableSource, type VirtualTable } from '../../table/VirtualTable'
 import { tablePrintHtml } from '../../table/print'
 import { assertOdsSize } from './ods'
@@ -56,9 +57,6 @@ function sheetExtent(XLSX: any, ws: any, maxRows: number): SheetExtent | undefin
   // Counts are parsed-vs-total rows; hidden rows never enter into it.
   return { range, rowCount, colCount, truncated: totalRows > rowCount ? { rows: rowCount, total: totalRows } : undefined }
 }
-
-const noticeText = (cut: { rows: number; total: number }): string =>
-  `Showing first ${cut.rows.toLocaleString()} of ${cut.total.toLocaleString()} rows`
 
 /**
  * A lazily-built TableSource over one worksheet (rows decoded on demand).
@@ -261,6 +259,8 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   await assertArchiveSafe(bytes, 'xlsx', options.limits, { signal })
   const XLSX: any = await import('@e965/xlsx')
   const maxRows = options.xlsx?.maxRows ?? DEFAULT_MAX_ROWS
+  const m = resolveMessages(options.messages)
+  const noticeText = (cut: { rows: number; total: number }): string => m.rowsShown(cut.rows, cut.total, m.locale)
   assertOdsSize(XLSX, bytes)
   // sheetRows bounds parsing work/memory; `!fullref` still tells us the real size.
   let wb: any
@@ -420,7 +420,7 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     btn.type = 'button'
     btn.setAttribute('role', 'tab')
     btn.textContent = sheet.name
-    if (sheet.hidden) btn.title = 'Hidden sheet'
+    if (sheet.hidden) btn.title = m.hiddenSheet
     btn.style.border = '1px solid var(--odv-border, #d0d0d0)'
     btn.style.color = 'var(--odv-fg, #1d1d1f)'
     btn.style.borderBottom = 'none'

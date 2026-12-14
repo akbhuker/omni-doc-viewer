@@ -1,4 +1,5 @@
 export { renderDocument } from './render'
+export { DEFAULT_MESSAGES, resolveMessages, type RenderMessages } from './messages'
 export { createViewer } from './viewer/controller'
 export type {
   ViewerController,

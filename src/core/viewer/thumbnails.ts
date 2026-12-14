@@ -7,7 +7,7 @@ export interface ThumbnailStripOptions {
   container: HTMLElement
   /** Thumbnail width in px. Default 120. */
   width?: number
-  /** Accessible label per page. Default "Page N". */
+  /** Accessible label per page. Default: the controller's `pageLabel` message ("Page N"). */
   label?: (page: number) => string
 }
 
@@ -130,7 +130,7 @@ function cloneThumbnail(page: HTMLElement, width: number, size: { width: number;
 export function createThumbnailStrip(controller: ViewerController, opts: ThumbnailStripOptions): ThumbnailStrip {
   const { container } = opts
   const width = opts.width ?? 120
-  const label = opts.label ?? ((n: number) => `Page ${n}`)
+  const label = opts.label ?? controller.getMessages().pageLabel
   ensureStyles('odv-thumbs-styles', THUMBS_CSS)
   container.classList.add('odv-thumbs')
 

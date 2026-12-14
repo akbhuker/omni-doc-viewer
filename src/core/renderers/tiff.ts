@@ -1,4 +1,6 @@
 import { RenderError, type Renderer, type ThumbnailProvider } from '../types'
+import { escapeHtml } from '../table/html'
+import { DEFAULT_MESSAGES, resolveMessages, type RenderMessages } from '../messages'
 
 /**
  * Multi-page TIFF (and fax) viewer built on utif2.
@@ -54,8 +56,10 @@ interface PageInfo {
   /** Displayed pixel size (orientation applied). */
   displayWidth: number
   displayHeight: number
-  /** Set when this page can't be decoded (it still gets a box with the message). */
+  /** Set when this page can't be decoded (it still gets a box with the message). English; for warnings and tests. */
   error?: string
+  /** The same problem as displayable (translatable) text. */
+  problem?: Problem
 }
 
 export interface TiffScan {
@@ -257,33 +261,49 @@ function pageFromIfd(ifd: Record<string, any>, fileLength: number): PageInfo | u
 
   const info: PageInfo = { ifd, width, height, orientation, aspect, displayWidth, displayHeight }
   const problem = validateDecodable(ifd, width, height, fileLength)
-  if (problem) info.error = problem
+  if (problem) {
+    info.problem = problem
+    info.error = problem(DEFAULT_MESSAGES)
+  }
   return info
 }
 
+/** A user-facing explanation, rendered with the viewer's messages (so it can be translated). */
+type Problem = (m: RenderMessages) => string
+
+/** A page that cannot be shown: `message` is English (warnings), `shown` the translatable text. */
+class PageFailure extends Error {
+  constructor(
+    message: string,
+    readonly shown: Problem,
+  ) {
+    super(message)
+  }
+}
+
 /** Everything utif2's decoders would trip over; returns a message for pages we won't hand to it. */
-function validateDecodable(ifd: Record<string, any>, w: number, h: number, fileLength: number): string | undefined {
+function validateDecodable(ifd: Record<string, any>, w: number, h: number, fileLength: number): Problem | undefined {
   const compression = ifd.t259?.[0] ?? 1
-  if (!SUPPORTED_COMPRESSION.has(compression)) return `Unsupported TIFF compression (${compression}).`
+  if (!SUPPORTED_COMPRESSION.has(compression)) return (m) => m.tiffUnsupportedCompression(compression)
   const spp: number = ifd.t277?.[0] ?? 1
   const bps: number = ifd.t258?.[0] ?? 1
-  if (!(spp >= 1 && spp <= 16) || !(bps >= 1 && bps <= 32)) return 'Unsupported TIFF sample format.'
-  if (ifd.t284?.[0] === 2 && spp > 1) return 'Planar (separate-plane) TIFF is not supported.'
+  if (!(spp >= 1 && spp <= 16) || !(bps >= 1 && bps <= 32)) return (m) => m.tiffUnsupportedSampleFormat
+  if (ifd.t284?.[0] === 2 && spp > 1) return (m) => m.tiffPlanar
   const rowBytes = Math.ceil((w * bps * spp) / 8)
-  if (rowBytes * h > MAX_RAW_BYTES) return 'This TIFF page needs too much memory to decode.'
+  if (rowBytes * h > MAX_RAW_BYTES) return (m) => m.tiffTooLarge
 
   const tiled = ifd.t322 != null
   const offsets: number[] | undefined = tiled ? ifd.t324 : (ifd.t273 as number[] | undefined)
-  if (!offsets || offsets.length === 0) return 'This TIFF page has no image data.'
+  if (!offsets || offsets.length === 0) return (m) => m.tiffNoData
   const countsTag = tiled ? 't325' : 't279'
   const counts: number[] = Array.from((ifd[countsTag] as number[] | undefined) ?? [])
 
   if (tiled) {
     const tw: number = ifd.t322?.[0]
     const th: number = ifd.t323?.[0]
-    if (!(tw >= 1 && th >= 1 && tw <= MAX_SIDE && th <= MAX_SIDE)) return 'This TIFF page has invalid tiles.'
-    if (Math.ceil((tw * th * bps * spp) / 8) > MAX_RAW_BYTES / 2) return 'This TIFF page has oversized tiles.'
-    if (offsets.length < Math.ceil(w / tw) * Math.ceil(h / th)) return 'This TIFF page is missing tiles.'
+    if (!(tw >= 1 && th >= 1 && tw <= MAX_SIDE && th <= MAX_SIDE)) return (m) => m.tiffInvalidTiles
+    if (Math.ceil((tw * th * bps * spp) / 8) > MAX_RAW_BYTES / 2) return (m) => m.tiffOversizedTiles
+    if (offsets.length < Math.ceil(w / tw) * Math.ceil(h / th)) return (m) => m.tiffMissingTiles
   } else {
     const rps: number = ifd.t278?.[0]
     if (rps != null && !(rps >= 1)) ifd.t278 = [h]
@@ -292,7 +312,7 @@ function validateDecodable(ifd: Record<string, any>, w: number, h: number, fileL
   const fixed: number[] = []
   for (let i = 0; i < offsets.length; i++) {
     const o = offsets[i]!
-    if (!(o >= 0) || o >= fileLength) return 'The image data of this TIFF page lies outside the file (is it truncated?).'
+    if (!(o >= 0) || o >= fileLength) return (m) => m.tiffDataOutsideFile
     const c = counts[i]
     fixed.push(c != null && c >= 0 ? Math.min(c, fileLength - o) : fileLength - o)
   }
@@ -373,7 +393,8 @@ function paint(rgba: Uint8Array, info: PageInfo): HTMLCanvasElement {
   return target
 }
 
-export const render: Renderer = async ({ container, bytes, signal, warn }) => {
+export const render: Renderer = async ({ container, bytes, signal, warn, options }) => {
+  const messages = resolveMessages(options.messages)
   const scan = scanTiff(bytes)
   const UTIF = await loadUtif()
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -419,7 +440,7 @@ export const render: Renderer = async ({ container, bytes, signal, warn }) => {
     el.style.background = 'var(--odv-page-bg, #fff)'
     el.style.boxShadow = 'var(--odv-page-shadow, 0 1px 4px rgba(0,0,0,0.18))'
     el.setAttribute('role', 'region')
-    el.setAttribute('aria-label', `Page ${i + 1}`)
+    el.setAttribute('aria-label', messages.pageLabel(i + 1))
     el.dataset.odvPage = String(i + 1)
     wrapper.appendChild(el)
     pages.push(el)
@@ -436,13 +457,13 @@ export const render: Renderer = async ({ container, bytes, signal, warn }) => {
 
   /** Decompress one page and paint it. Throws on a damaged page. */
   function decodePage(info: PageInfo): HTMLCanvasElement {
-    if (info.error) throw new Error(info.error)
+    if (info.error) throw new PageFailure(info.error, info.problem!)
     const ifd = info.ifd
     try {
       UTIF.decodeImage(buffer, ifd)
-      if (!ifd.data) throw new Error('This TIFF page could not be decoded.')
+      if (!ifd.data) throw new PageFailure(DEFAULT_MESSAGES.tiffPageFailed, (m) => m.tiffPageFailed)
       const rgba = UTIF.toRGBA8(ifd)
-      if (rgba.length < info.width * info.height * 4) throw new Error('This TIFF page could not be decoded.')
+      if (rgba.length < info.width * info.height * 4) throw new PageFailure(DEFAULT_MESSAGES.tiffPageFailed, (m) => m.tiffPageFailed)
       return paint(rgba, info)
     } finally {
       // utif2 caches the decoded pixels on the IFD; drop them so memory stays bounded and a re-show decodes again.
@@ -450,11 +471,12 @@ export const render: Renderer = async ({ container, bytes, signal, warn }) => {
     }
   }
 
-  function showFailure(st: State, reason: string): void {
+  /** `reason` is the English text for the warning; `shown` is what the page displays. */
+  function showFailure(st: State, reason: string, shown: string): void {
     st.failed = reason
     const note = document.createElement('div')
     note.className = 'odv-tiff-error'
-    note.textContent = reason
+    note.textContent = shown
     note.style.cssText =
       'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;' +
       'font:13px/1.4 system-ui,sans-serif;color:var(--odv-fg-muted,#57606a)'
@@ -465,7 +487,7 @@ export const render: Renderer = async ({ container, bytes, signal, warn }) => {
   function attachCanvas(st: State, canvas: HTMLCanvasElement): void {
     canvas.style.cssText = 'display:block;position:absolute;inset:0;width:100%;height:100%'
     canvas.setAttribute('role', 'img')
-    canvas.setAttribute('aria-label', `TIFF page ${states.indexOf(st) + 1}`)
+    canvas.setAttribute('aria-label', messages.tiffPageImage(states.indexOf(st) + 1))
     st.canvas = canvas
     st.el.replaceChildren(canvas)
   }
@@ -481,7 +503,9 @@ export const render: Renderer = async ({ container, bytes, signal, warn }) => {
         try {
           attachCanvas(st, decodePage(st.info))
         } catch (err) {
-          showFailure(st, err instanceof Error && err.message ? err.message : 'This TIFF page could not be decoded.')
+          if (err instanceof PageFailure) showFailure(st, err.message, err.shown(messages))
+          else if (err instanceof Error && err.message) showFailure(st, err.message, err.message) // the decoder's own text
+          else showFailure(st, DEFAULT_MESSAGES.tiffPageFailed, messages.tiffPageFailed)
           return
         }
         for (const l of [...listeners]) l(i + 1)
@@ -604,8 +628,8 @@ export const render: Renderer = async ({ container, bytes, signal, warn }) => {
         const box = `width:${st.info.displayWidth}px;max-width:100%;aspect-ratio:${ratio};${pageBreak}margin:0 auto`
         parts.push(
           url.startsWith('data:image/png')
-            ? `<img class="odv-tiff-print" alt="Page ${i + 1}" src="${url}" style="display:block;${box}">`
-            : `<p>Page ${i + 1} could not be decoded.</p>`,
+            ? `<img class="odv-tiff-print" alt="${escapeHtml(messages.pageLabel(i + 1))}" src="${url}" style="display:block;${box}">`
+            : `<p>${escapeHtml(messages.tiffPrintFailed(i + 1))}</p>`,
         )
       })
       return parts.join('')

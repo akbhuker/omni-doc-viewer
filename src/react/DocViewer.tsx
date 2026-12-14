@@ -132,7 +132,12 @@ export interface DocViewerProps extends RenderTuning {
   theme?: 'light' | 'dark' | 'auto'
   /** CSP nonce for the stylesheets the viewer injects. */
   styleNonce?: string
-  /** Translate / override any user-visible string. */
+  /**
+   * Translate / override any user-visible string: the toolbar, search bar and
+   * password prompt, and the text renderers print on the page. Changing the
+   * renderer strings reloads the document (they are baked into its DOM);
+   * toolbar-only changes never do.
+   */
   labels?: Partial<DocViewerLabels>
   /** Hide individual toolbar sections, e.g. `{ print: false, download: false }`. */
   toolbarItems?: Partial<Record<ToolbarItem, boolean>>
@@ -307,6 +312,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     theme,
     initialZoom,
     gestures,
+    messages: labels,
   })
 
   // A stable facade whose methods read the controller ref at CALL time (never

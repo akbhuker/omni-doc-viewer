@@ -1,4 +1,5 @@
 import { type Renderer } from '../types'
+import { resolveMessages } from '../messages'
 import { decodeText } from './text'
 import { loadSanitizer } from '../sanitize'
 import { domText } from '../text-extract'
@@ -27,7 +28,7 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
   iframe.className = 'odv-html'
   iframe.setAttribute('sandbox', '') // no scripts, no same-origin, no forms, no popups
   iframe.setAttribute('referrerpolicy', 'no-referrer')
-  iframe.setAttribute('title', 'HTML document')
+  iframe.setAttribute('title', resolveMessages(options.messages).htmlTitle)
   iframe.setAttribute('srcdoc', html)
   iframe.style.width = '100%'
   iframe.style.height = options.html?.height ?? '80vh'
