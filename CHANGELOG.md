@@ -7,6 +7,13 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). Do not edit it by
 hand — write good commit messages instead.
 
+## [0.2.6](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.5...omni-doc-viewer-v0.2.6) (2026-12-14)
+
+
+### Bug Fixes
+
+* **core:** keep a document's content inside the viewer's area ([c11ad84](https://github.com/akbhuker/omni-doc-viewer/commit/c11ad845018bbdc8a97f3642d1b4c2ad6d5a27fb))
+
 ## [0.2.5](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.4...omni-doc-viewer-v0.2.5) (2026-12-14)
 
 
