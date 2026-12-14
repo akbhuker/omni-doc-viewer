@@ -1,13 +1,16 @@
 import { getInjectedCss, getStyleNonce } from '../styles'
 import { PRINT_TABLE_CSS } from '../table/print'
 import { resolveDocumentUrl, type DocumentBlobInput } from './download'
-import { WATERMARK_PRINT_HTML, watermarkPrintCss, type ResolvedWatermark } from './watermark'
+import { WATERMARK_FIXED_HTML, WATERMARK_PRINT_HTML, watermarkPrintCss, type ResolvedWatermark } from './watermark'
 import type { RenderResult } from '../types'
 
 /** Upper bound on waiting for images before printing anyway. */
 const IMAGE_WAIT_MS = 5000
 /** Resolution of the page images used to print a watermarked PDF. */
 const PRINT_DPI = 150
+/** Printable width / height of an A4 sheet inside the 12mm margins, in CSS px (what a page is scaled to fit). */
+const FIT_WIDTH = 680
+const FIT_HEIGHT = 1030
 
 export interface PrintInput extends DocumentBlobInput {
   /** Element containing the rendered document (non-PDF formats). */
@@ -85,10 +88,11 @@ export function printDocument(input: PrintInput): void {
 
   let content: string
   let naturalW = 0
+  let fixedWatermark = false
   if (input.printHtml != null) {
     // Renderer-provided complete markup (virtualized tables): print that, not the DOM window.
     content = input.printHtml
-    if (input.watermark) content = `<div class="odv-wm-wrap">${content}${WATERMARK_PRINT_HTML}</div>`
+    fixedWatermark = !!input.watermark
   } else {
     // Work on a clone so the live view is never touched (not even briefly).
     const live = host!
@@ -141,6 +145,12 @@ export function printDocument(input: PrintInput): void {
         el.removeAttribute('style')
         el.className = 'odv-watermark odv-watermark-print'
       })
+      // An overlay over the whole host (markdown, text, ...) becomes the per-sheet one, see WATERMARK_FIXED_HTML.
+      for (const el of Array.from(clone.children)) {
+        if (!el.hasAttribute('data-odv-watermark')) continue
+        el.remove()
+        fixedWatermark = true
+      }
     }
     content = clone.innerHTML
     // Largest natural (zoom-independent) page width, so we can scale to fit paper.
@@ -152,22 +162,34 @@ export function printDocument(input: PrintInput): void {
       const i = el.querySelector?.('img') as HTMLImageElement | null
       const w =
         (c && c.width / dpr) ||
-        (el.style?.width && parseFloat(el.style.width)) ||
+        (el.style?.width && cssPx(el.style.width)) ||
         (i && i.naturalWidth) ||
         el.getBoundingClientRect().width
       naturalW = Math.max(naturalW, w || 0)
     }
   }
 
-  printInFrame({ content, naturalW, nonce: input.nonce, watermark: input.watermark })
+  printInFrame({ content, naturalW, naturalH: 0, nonce: input.nonce, watermark: input.watermark, fixedWatermark })
+}
+
+const PX_PER_UNIT: Record<string, number> = { '': 1, px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 }
+
+/** An inline CSS length in px (DOCX pages are sized in `pt`); 0 for anything else (%, auto, ...). */
+function cssPx(value: string): number {
+  const m = /^\s*([\d.]+)\s*([a-z]*)\s*$/i.exec(value)
+  return m ? parseFloat(m[1]!) * (PX_PER_UNIT[m[2]!.toLowerCase()] ?? 0) : 0
 }
 
 interface FrameInput {
   content: string
   /** Widest page in CSS px, to scale it into the printable width. */
   naturalW: number
+  /** Tallest page in CSS px (0 = unknown), so a page that is taller than wide still fits one sheet. */
+  naturalH: number
   nonce?: string
   watermark?: ResolvedWatermark | null
+  /** Also lay the watermark over every printed sheet (for content that is not made of pages). */
+  fixedWatermark?: boolean
   /** Watermark size relative to its on-screen size (page images are printed smaller than on screen). */
   watermarkScale?: number
   extraCss?: string
@@ -175,11 +197,24 @@ interface FrameInput {
   onClosed?: () => void
 }
 
+/**
+ * A DOCX page is a fixed-size box, so it is printed as a sheet of its own:
+ * left to flow, each page straddles two sheets (and 4 pages print as 5). The
+ * on-screen shadow is dropped to save ink.
+ */
+const DOCX_PRINT_CSS = ['odv-docx-content-wrapper', 'docx-wrapper']
+  .map(
+    (w) =>
+      `.odv-print .${w}>section{break-after:page;page-break-after:always;break-inside:avoid;page-break-inside:avoid;box-shadow:none!important}` +
+      `.odv-print .${w}>section:last-of-type{break-after:auto;page-break-after:auto}`,
+  )
+  .join('')
+
 /** Write `content` into a hidden iframe, wait for its images, and print it. */
 function printInFrame(input: FrameInput): void {
-  const { content, naturalW } = input
-  // Fit the widest page into the printable width (~A4 portrait minus margins).
-  const fit = naturalW > 0 ? Math.min(1, 680 / naturalW) : 1
+  const { content, naturalW, naturalH } = input
+  // Fit the widest (and tallest) page into the printable area (~A4 portrait minus margins).
+  const fit = Math.min(1, naturalW > 0 ? FIT_WIDTH / naturalW : 1, naturalH > 0 ? FIT_HEIGHT / naturalH : 1)
 
   const iframe = document.createElement('iframe')
   iframe.setAttribute('aria-hidden', 'true')
@@ -201,16 +236,19 @@ function printInFrame(input: FrameInput): void {
     `<!doctype html><html><head><meta charset="utf-8"><style${nonceAttr}>${styles}\n${PRINT_TABLE_CSS}\n${wmCss}\n${input.extraCss ?? ''}\n` +
       // `@page{margin:0}` makes the browser drop its default header/footer
       // (date, URL, page number); body padding restores readable margins.
+      // `box-decoration-break:clone` repeats that padding at every page break:
+      // without it only the first sheet's top and the last sheet's bottom have
+      // a margin, and the sheets in between print flush to the paper edge.
       `@page{margin:0}html,body{margin:0}` +
-      `body{padding:12mm;font-family:Arial,Helvetica,system-ui,sans-serif}` +
+      `body{padding:12mm;box-decoration-break:clone;-webkit-box-decoration-break:clone;font-family:Arial,Helvetica,system-ui,sans-serif}` +
       // Print background colors/images (slides, highlights) — browsers omit
       // them by default.
       `*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}` +
       // `zoom` (not transform) so layout reflows and page breaks stay correct.
       `.odv-print{zoom:${fit};position:relative}.odv-print .odv-pptx{display:block}` +
-      `.odv-wm-wrap{position:relative}` +
       `.odv-print .pptx-preview-slide-wrapper{break-inside:avoid;page-break-inside:avoid}` +
-      `</style></head><body><div class="odv-print">${content}</div></body></html>`,
+      DOCX_PRINT_CSS +
+      `</style></head><body><div class="odv-print">${content}</div>${input.fixedWatermark ? WATERMARK_FIXED_HTML : ''}</body></html>`,
   )
   cw.document.close()
   const cleanup = () =>
@@ -279,12 +317,14 @@ async function printWatermarkedPdf(input: PrintInput): Promise<void> {
   try {
     const pages: string[] = []
     let widest = 0
+    let tallest = 0
     for (let n = 1; n <= pageCount; n++) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       const { blob, width, height } = await renderPageImage!(n, { dpi: PRINT_DPI, signal })
       const url = URL.createObjectURL(blob)
       urls.push(url)
       widest = Math.max(widest, width)
+      tallest = Math.max(tallest, height)
       pages.push(
         `<div class="odv-print-pdfpage"><img src="${url}" width="${Math.round(width)}" height="${Math.round(height)}" alt="">` +
           `${WATERMARK_PRINT_HTML}</div>`,
@@ -294,6 +334,7 @@ async function printWatermarkedPdf(input: PrintInput): Promise<void> {
     printInFrame({
       content: pages.join(''),
       naturalW: widest,
+      naturalH: tallest,
       nonce: input.nonce,
       watermark,
       // On screen the page is drawn at (engine scale) px per point; here at 96/72.

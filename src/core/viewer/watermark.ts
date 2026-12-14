@@ -141,13 +141,25 @@ export function watermarkPrintCss(wm: ResolvedWatermark, scale = 1): string {
   const tile = watermarkTile(wm)
   return (
     `.odv-watermark-print{background-image:url("${tile.url}");` +
-    `background-size:${+(tile.width * scale).toFixed(2)}px ${+(tile.height * scale).toFixed(2)}px}`
+    `background-size:${+(tile.width * scale).toFixed(2)}px ${+(tile.height * scale).toFixed(2)}px}` +
+    // A fixed box is repeated by the browser on every printed sheet (see WATERMARK_FIXED_HTML).
+    `.odv-watermark-fixed{position:fixed}`
   )
 }
 
 /** Markup for a print-frame overlay (styled by {@link watermarkPrintCss}). */
 export const WATERMARK_PRINT_HTML =
   '<div class="odv-watermark odv-watermark-print" data-odv-watermark aria-hidden="true"></div>'
+
+/**
+ * Print-frame overlay for flowing content (markdown, text, tables, ...) whose
+ * "page" is the sheet: `position:fixed` is painted again on every printed sheet,
+ * at the sheet's size. An absolute overlay as tall as the whole document would
+ * have to be fragmented across hundreds of sheets, and drifts off them once the
+ * margin is repeated at each page break.
+ */
+export const WATERMARK_FIXED_HTML =
+  '<div class="odv-watermark odv-watermark-print odv-watermark-fixed" data-odv-watermark aria-hidden="true"></div>'
 
 // --- Manager -----------------------------------------------------------------
 

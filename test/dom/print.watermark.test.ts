@@ -33,12 +33,31 @@ describe('print with a watermark: DOM formats', () => {
     expect(host.querySelector<HTMLElement>('[data-odv-watermark]')!.style.backgroundImage).toContain('data:image/svg+xml') // live one untouched
   })
 
-  it('adds an overlay around virtualized-table print HTML', () => {
+  it('adds one sheet-sized, repeating overlay for virtualized-table print HTML', () => {
+    // `position:fixed` repeats on every printed sheet; an absolute overlay as tall as the whole
+    // table drifts off the sheets once the body margin is repeated at each page break.
     const host = document.createElement('div')
     printDocument({ type: 'csv', host, printHtml: '<table><tbody><tr><td>cell</td></tr></tbody></table>', watermark: wm })
-    const wrap = frameDoc().querySelector('.odv-wm-wrap')!
-    expect(wrap.querySelector('table')).not.toBeNull()
-    expect(wrap.querySelector('[data-odv-watermark].odv-watermark-print')).not.toBeNull()
+    const doc = frameDoc()
+    const layers = doc.querySelectorAll('[data-odv-watermark]')
+    expect(layers).toHaveLength(1)
+    expect(layers[0]!.className).toBe('odv-watermark odv-watermark-print odv-watermark-fixed')
+    expect(layers[0]!.parentElement).toBe(doc.body) // outside the zoomed content
+    expect(doc.querySelector('.odv-print table')).not.toBeNull()
+    expect(doc.head.textContent).toMatch(/\.odv-watermark-fixed\{position:fixed\}/)
+  })
+
+  it('turns a whole-document overlay (markdown, text, ...) into the repeating sheet overlay, keeping per-page ones', () => {
+    const host = document.createElement('div')
+    const page = document.createElement('section')
+    page.appendChild(createWatermarkLayer(wm))
+    host.append(page, createWatermarkLayer(wm)) // one overlay inside a page, one over the whole host
+    printDocument({ type: 'docx', host, pages: [page], watermark: wm })
+    const doc = frameDoc()
+    expect(doc.querySelectorAll('[data-odv-watermark]')).toHaveLength(2)
+    expect(doc.querySelectorAll('section > [data-odv-watermark]:not(.odv-watermark-fixed)')).toHaveLength(1)
+    expect(doc.querySelectorAll('body > .odv-watermark-fixed')).toHaveLength(1)
+    expect(doc.querySelector('.odv-print > [data-odv-watermark]')).toBeNull()
   })
 
   it('adds nothing without a watermark', () => {
