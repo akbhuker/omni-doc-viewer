@@ -17,7 +17,7 @@ afterEach(() => {
 })
 
 describe('print with a watermark: DOM formats', () => {
-  it('restyles the cloned overlays from a rule in the frame (no inline styles)', () => {
+  it('replaces the cloned overlays by hardened ones made in the frame (CSSOM, so a strict CSP allows it)', () => {
     const host = document.createElement('div')
     const page = document.createElement('section')
     page.textContent = 'body text'
@@ -27,9 +27,14 @@ describe('print with a watermark: DOM formats', () => {
     const doc = frameDoc()
     const layer = doc.querySelector<HTMLElement>('section [data-odv-watermark]')!
     expect(layer.className).toBe('odv-watermark odv-watermark-print')
-    expect(layer.getAttribute('style')).toBeNull()
+    expect(layer.tagName).toBe('IMG') // replaced element: no ::before / ::after can be drawn over it
+    expect(layer.ownerDocument).toBe(doc)
+    expect(layer.style.getPropertyPriority('display')).toBe('important')
+    expect(layer.style.getPropertyValue('z-index')).toBe('2147483647')
+    expect(layer.style.backgroundImage).toContain('data:image/svg+xml')
     expect(layer.getAttribute('aria-hidden')).toBe('true')
-    expect(doc.head.textContent).toMatch(/\.odv-watermark-print\{background-image:url\("data:image\/svg\+xml,[^"]+"\)/)
+    expect(layer.parentElement!.hasAttribute('data-odv-watermark-host')).toBe(true) // its page's pseudo-elements are switched off
+    expect(doc.head.textContent).toContain('[data-odv-watermark-host]::after')
     expect(host.querySelector<HTMLElement>('[data-odv-watermark]')!.style.backgroundImage).toContain('data:image/svg+xml') // live one untouched
   })
 
@@ -44,7 +49,8 @@ describe('print with a watermark: DOM formats', () => {
     expect(layers[0]!.className).toBe('odv-watermark odv-watermark-print odv-watermark-fixed')
     expect(layers[0]!.parentElement).toBe(doc.body) // outside the zoomed content
     expect(doc.querySelector('.odv-print table')).not.toBeNull()
-    expect(doc.head.textContent).toMatch(/\.odv-watermark-fixed\{position:fixed\}/)
+    expect((layers[0] as HTMLElement).style.getPropertyValue('position')).toBe('fixed')
+    expect((layers[0] as HTMLElement).style.getPropertyPriority('position')).toBe('important')
   })
 
   it('turns a whole-document overlay (markdown, text, ...) into the repeating sheet overlay, keeping per-page ones', () => {
@@ -92,7 +98,7 @@ describe('print with a watermark: PDF', () => {
       expect(p.querySelector('img')!.getAttribute('src')).toMatch(/^(blob|data):/)
       expect(p.querySelector('[data-odv-watermark].odv-watermark-print')).not.toBeNull()
     })
-    expect(doc.head.textContent).toContain('.odv-watermark-print{background-image')
+    pages.forEach((p) => expect((p.querySelector('[data-odv-watermark]') as HTMLElement).style.backgroundImage).toContain('data:image/svg+xml'))
   })
 
   it('renders pages one at a time', async () => {

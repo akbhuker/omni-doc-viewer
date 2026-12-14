@@ -158,7 +158,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
     // Images get a CSS rotation; other formats without native support are
     // reported as not rotatable.
     if (result?.type !== 'image' || result.rotate) return
-    const img = host.querySelector<HTMLElement>('img')
+    const img = host.querySelector<HTMLElement>('img:not([data-odv-watermark])')
     if (!img) return
     const r = state().rotation
     img.style.transform = r ? `rotate(${r}deg)` : ''
@@ -217,7 +217,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
     if (canvas && canvas.width) {
       return { width: canvas.width / dpr / nativeZoom, height: canvas.height / dpr / nativeZoom }
     }
-    const img = el instanceof HTMLImageElement ? el : el.querySelector('img')
+    const img = el instanceof HTMLImageElement ? el : el.querySelector<HTMLImageElement>('img:not([data-odv-watermark])')
     if (img?.naturalWidth) return { width: img.naturalWidth, height: img.naturalHeight }
     return { width: 0, height: 0 }
   }

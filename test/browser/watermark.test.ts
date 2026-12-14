@@ -321,7 +321,7 @@ describe('watermark: printing', () => {
       expect(o.has).toBe(true)
       expect(o.sameBox).toBe(true)
       expect(o.bg).toContain('data:image/svg+xml')
-      expect(o.inline).toBeNull() // styled from the frame's own stylesheet, not an inline style
+      expect(o.inline).toContain('!important') // hardened inline (CSSOM), see watermark.tamper.test.ts
     })
   })
 
@@ -356,12 +356,12 @@ describe('watermark: printing', () => {
       async (doc, frame) => {
         const pages = Array.from(doc.querySelectorAll<HTMLElement>('.odv-print-pdfpage'))
         const first = pages[0]!
-        const img = first.querySelector('img')!
+        const img = first.querySelector<HTMLImageElement>('img:not([data-odv-watermark])')!
         const layer = first.querySelector<HTMLElement>('[data-odv-watermark]')!
         return {
           src: frame.getAttribute('src'),
           count: pages.length,
-          images: pages.every((p) => p.querySelectorAll('img').length === 1),
+          images: pages.every((p) => p.querySelectorAll('img:not([data-odv-watermark])').length === 1),
           layers: pages.every((p) => p.querySelectorAll('[data-odv-watermark]').length === 1),
           natural: [img.naturalWidth, img.naturalHeight],
           inked: await hasInk(img, true),

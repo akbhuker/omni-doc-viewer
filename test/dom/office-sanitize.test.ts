@@ -208,6 +208,29 @@ describe('cleanCssText: selector scope', () => {
   })
 })
 
+describe('cleanCssText: the overlay of the viewer and cascade layers', () => {
+  const scope = 'odv-docx-content'
+  it.each([
+    `.${scope} [data-odv-watermark]`,
+    `.${scope} .odv-watermark`,
+    `.${scope} section>.odv-watermark-print`,
+    `.${scope} [DATA-ODV-WATERMARK]`,
+  ])('drops a rule that names the watermark: %s', (sel) => {
+    const r = cleanCssText(`${sel}{display:none!important}\n.${scope} p{margin:0}`, { scopeClass: scope })
+    expect(r.css).toBe(`.${scope} p{margin:0}`)
+    expect(r.removed).toBeGreaterThan(0)
+  })
+
+  it('drops it without a scope too (decks), also inside @media', () => {
+    expect(cleanCssText(`@media print{.odv-watermark{opacity:0}p{margin:0}}`).css).toBe('@media print{p{margin:0}}')
+  })
+
+  it('drops @layer blocks: a document cannot open cascade layers of its own', () => {
+    const r = cleanCssText(`@layer a{.${scope} p{display:none!important}}\n@layer b,c;\n.${scope} p{margin:0}`, { scopeClass: scope })
+    expect(r.css).toBe(`.${scope} p{margin:0}`)
+  })
+})
+
 describe('classifyLink', () => {
   it.each([
     ['https://example.com', 'external'],

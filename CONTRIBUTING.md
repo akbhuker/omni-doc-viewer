@@ -231,6 +231,12 @@ Tips:
   git-ignored, ~15 s). Don't assert absolute milliseconds (machines differ): measure the
   same file with the optimisation switched off in the same test and compare, as
   `test/browser/office.perf.test.ts` does.
+- Anything that must be visible *on screen* (the watermark, say) is best checked with a
+  screenshot, not only with computed styles: `page.screenshot({ element, save: false })` from
+  `vitest/browser` gives you the real pixels. Draw with a colour nothing else uses (the
+  watermark tests use pure blue), draw the result into a canvas and count those pixels.
+  `test/browser/watermark.tamper.test.ts` shows it, together with how to throw hostile CSS
+  at a rendered document. Never screenshot a hidden element (the call waits for it to show up).
 - Name tests after the behaviour: `it('hides sheets flagged hidden in the workbook')`,
   not `it('works')`.
 
