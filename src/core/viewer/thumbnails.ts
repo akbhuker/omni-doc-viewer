@@ -70,7 +70,7 @@ function naturalSize(
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
     return { width: canvas.width / dpr, height: canvas.height / dpr }
   }
-  const img = el.querySelector('img')
+  const img = el.querySelector<HTMLImageElement>('img:not([data-odv-watermark])')
   if (img?.naturalWidth) return { width: img.naturalWidth, height: img.naturalHeight }
   return { width: w || 800, height: h || (w || 800) * 1.3 }
 }

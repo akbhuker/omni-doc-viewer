@@ -1,7 +1,7 @@
 import { getInjectedCss, getStyleNonce } from '../styles'
 import { PRINT_TABLE_CSS } from '../table/print'
 import { resolveDocumentUrl, type DocumentBlobInput } from './download'
-import { WATERMARK_FIXED_HTML, WATERMARK_PRINT_HTML, watermarkPrintCss, type ResolvedWatermark } from './watermark'
+import { WATERMARK_FIXED_HTML, WATERMARK_PRINT_HTML, hardenPrintWatermarks, type ResolvedWatermark } from './watermark'
 import type { RenderResult } from '../types'
 
 /** Upper bound on waiting for images before printing anyway. */
@@ -140,7 +140,7 @@ export function printDocument(input: PrintInput): void {
       t.replaceWith(img)
     })
     if (input.watermark) {
-      // The live overlays carry inline (CSSOM) styles; the frame styles them from a rule instead.
+      // The clones of the live overlays are placeholders: the frame swaps in its own, see `hardenPrintWatermarks`.
       clone.querySelectorAll('[data-odv-watermark]').forEach((el) => {
         el.removeAttribute('style')
         el.className = 'odv-watermark odv-watermark-print'
@@ -159,7 +159,7 @@ export function printDocument(input: PrintInput): void {
     const dpr = window.devicePixelRatio || 1
     for (const el of pages.length ? pages : [live]) {
       const c = el.querySelector?.('canvas') as HTMLCanvasElement | null
-      const i = el.querySelector?.('img') as HTMLImageElement | null
+      const i = el.querySelector?.('img:not([data-odv-watermark])') as HTMLImageElement | null
       const w =
         (c && c.width / dpr) ||
         (el.style?.width && cssPx(el.style.width)) ||
@@ -238,10 +238,9 @@ function printInFrame(input: FrameInput): void {
   const styles = getInjectedCss()
   const nonce = input.nonce ?? getStyleNonce()
   const nonceAttr = nonce ? ` nonce="${nonce}"` : ''
-  const wmCss = input.watermark ? watermarkPrintCss(input.watermark, input.watermarkScale ?? 1) : ''
   cw.document.open()
   cw.document.write(
-    `<!doctype html><html><head><meta charset="utf-8"><style${nonceAttr}>${styles}\n${PRINT_TABLE_CSS}\n${wmCss}\n${input.extraCss ?? ''}\n` +
+    `<!doctype html><html><head><meta charset="utf-8"><style${nonceAttr}>${styles}\n${PRINT_TABLE_CSS}\n${input.extraCss ?? ''}\n` +
       // `@page{margin:0}` makes the browser drop its default header/footer
       // (date, URL, page number); body padding restores readable margins.
       // `box-decoration-break:clone` repeats that padding at every page break:
@@ -260,6 +259,8 @@ function printInFrame(input: FrameInput): void {
       `</style></head><body><div class="odv-print">${content}</div>${input.fixedWatermark ? WATERMARK_FIXED_HTML : ''}</body></html>`,
   )
   cw.document.close()
+  // Swap the placeholders for hardened overlays, now that the document exists (CSSOM styles pass a strict CSP).
+  if (input.watermark) hardenPrintWatermarks(cw.document, input.watermark, input.watermarkScale ?? 1)
   const cleanup = () =>
     setTimeout(() => {
       iframe.remove()

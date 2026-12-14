@@ -252,7 +252,9 @@ export function cleanDeclarations(text: string, opts: { font?: boolean } = {}): 
   return { css: out.join(';'), removed }
 }
 
-const NESTED_AT = new Set(['media', 'supports', 'layer', 'container', 'document'])
+// No `layer`: a document must not be able to open its own cascade layers (an important rule in an earlier layer
+// beats every unlayered one, whatever its specificity), and nothing the engines generate uses them.
+const NESTED_AT = new Set(['media', 'supports', 'container', 'document'])
 const KEYFRAMES = /^-?(?:webkit-|moz-)?keyframes$/
 
 function cleanRules(css: string, scope: string | undefined, counts: { n: number }): string {
@@ -299,6 +301,12 @@ function cleanRules(css: string, scope: string | undefined, counts: { n: number 
       } else if (KEYFRAMES.test(name)) {
         out.push(`${prelude}{${cleanRules(body, undefined, counts)}}`)
       } else counts.n++
+      continue
+    }
+    // A document has no business naming the viewer's own overlay (the watermark). Not a defence on its own: the
+    // overlay is styled inline `!important`, which no rule can beat; this just drops the rules that try.
+    if (/odv-watermark/i.test(prelude)) {
+      counts.n++
       continue
     }
     if (scope) {

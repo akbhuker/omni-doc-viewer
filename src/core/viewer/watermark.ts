@@ -9,7 +9,26 @@ import type { WatermarkOptions } from '../types'
  * page for free. Everything is applied through CSSOM (`el.style`), which strict
  * CSP `style-src` policies allow without a nonce.
  *
- * A watermark is a visual deterrent: the downloaded file is the original.
+ * A watermark is a visual deterrent: the downloaded file is the original. It is
+ * hardened against the DOCUMENT being viewed (a file's CSS must not be able to
+ * hide, move or paint over it), not against the page that embeds the viewer:
+ *
+ *  - The overlay is an `<img>` (a replaced element: `::before` / `::after` are never
+ *    generated for it, and the tile is its `background-image`), and every property is
+ *    set inline with `!important` after `all: initial`. An inline `!important` beats
+ *    any author rule, `!important` ones, `@layer`s and animations included, and the
+ *    reset means a property nobody thought of cannot be inherited or set by a rule.
+ *  - It has the top `z-index` and is kept the LAST child of its page, so it wins every
+ *    tie with the document's own positioned elements; the page is made a stacking
+ *    context (`isolation: isolate`), so that z-index stays inside the page.
+ *  - The `::before` / `::after` of the page and of everything above it up to the viewer's
+ *    host are switched off by {@link WATERMARK_CSS} (a pseudo-element is the last child of
+ *    its element, so with the same `z-index` it would paint over the overlay). The rule is in
+ *    an `@layer`: an important rule in a layer beats every unlayered important one, however
+ *    specific. The renderers that keep a document's CSS scope it to the document and drop
+ *    `@layer` blocks (see `office-sanitize`), and Markdown drops `<style>` altogether.
+ *  - A MutationObserver puts the overlay back (style, attributes, position in the
+ *    page) if anything changes it.
  */
 
 export type WatermarkInput = string | WatermarkOptions
@@ -27,11 +46,18 @@ const DEFAULTS = { opacity: 0.15, color: '#000000', fontSize: 24, rotation: -30,
 const FONT = 'Arial, Helvetica, sans-serif'
 const MAX_TEXT = 200
 
-/** Static layer rules (also copied into the print frame by `getInjectedCss`). */
+/**
+ * Static rules (also copied into the print frame by `getInjectedCss`). The overlay itself is styled
+ * inline, see {@link styleLayer}; this only keeps a page's own pseudo-elements from being painted over it.
+ */
 export const WATERMARK_CSS = `
-.odv-watermark{position:absolute;top:0;right:0;bottom:0;left:0;overflow:hidden;z-index:10;
-  pointer-events:none;user-select:none;-webkit-user-select:none;background-repeat:repeat;background-position:0 0}
+@layer odv-watermark{[data-odv-watermark-host]::before,[data-odv-watermark-host]::after{content:none!important;display:none!important}}
 `
+
+const TOP_Z = '2147483647'
+/** A transparent 1x1 image: the overlay is an `<img>` so no pseudo-element can be generated for it. */
+const BLANK =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 
 const finite = (n: unknown, fallback: number, min = -Infinity, max = Infinity): number =>
   typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
@@ -111,44 +137,112 @@ export function watermarkTile(w: ResolvedWatermark): WatermarkTile {
   return tile
 }
 
-const resolvedOf = new WeakMap<HTMLElement, { wm: ResolvedWatermark; scale: number }>()
+interface LayerState {
+  wm: ResolvedWatermark
+  scale: number
+  fixed: boolean
+  /** The inline style as written, to notice (and undo) a change. */
+  css: string
+}
+const stateOf = new WeakMap<HTMLElement, LayerState>()
 
-function paint(el: HTMLElement, wm: ResolvedWatermark, scale: number): void {
+/**
+ * Write every property that matters inline, `!important`, after `all: initial`.
+ * Position, size, stacking, paint and inertness are all fixed here; see the file header for why.
+ */
+function styleLayer(el: HTMLElement, wm: ResolvedWatermark, scale: number, fixed: boolean): void {
   const tile = watermarkTile(wm)
-  el.style.backgroundImage = `url("${tile.url}")`
-  el.style.backgroundSize = `${+(tile.width * scale).toFixed(2)}px ${+(tile.height * scale).toFixed(2)}px`
-  resolvedOf.set(el, { wm, scale })
+  const s = el.style
+  s.cssText = ''
+  const set = (prop: string, value: string): void => s.setProperty(prop, value, 'important')
+  set('all', 'initial')
+  set('display', 'block')
+  set('position', fixed ? 'fixed' : 'absolute')
+  set('top', '0')
+  set('right', '0')
+  set('bottom', '0')
+  set('left', '0')
+  // A replaced element is not stretched by its insets: give it the size of its containing block.
+  set('width', '100%')
+  set('height', '100%')
+  set('z-index', TOP_Z)
+  set('zoom', '1')
+  set('pointer-events', 'none')
+  set('user-select', 'none')
+  set('-webkit-user-select', 'none') // Safari has only the prefixed property
+  // The print frame draws `*{print-color-adjust:exact}`, which the reset above would undo.
+  set('print-color-adjust', 'exact')
+  set('-webkit-print-color-adjust', 'exact')
+  set('background-image', `url("${tile.url}")`)
+  set('background-size', `${+(tile.width * scale).toFixed(2)}px ${+(tile.height * scale).toFixed(2)}px`)
+  set('background-repeat', 'repeat')
+  set('background-position', '0 0')
+  stateOf.set(el, { wm, scale, fixed, css: el.getAttribute('style') ?? '' })
+}
+
+export interface WatermarkLayerOptions {
+  /** `position: fixed` (a print-frame overlay that every printed sheet repeats) instead of `absolute`. */
+  fixed?: boolean
+  /** The document to create it in (the print frame's); default: this one. */
+  doc?: Document
+  /** Print-frame classes. */
+  print?: boolean
 }
 
 /** A fresh overlay element for `wm`; `scale` is the page's size relative to 100% zoom. */
-export function createWatermarkLayer(wm: ResolvedWatermark, scale = 1): HTMLElement {
-  ensureStyles('odv-watermark-styles', WATERMARK_CSS)
-  const el = document.createElement('div')
-  el.className = 'odv-watermark'
-  el.setAttribute('data-odv-watermark', '')
-  el.setAttribute('aria-hidden', 'true')
-  // Also inline, so the layer is inert even where the stylesheet does not reach (shadow roots).
-  el.style.position = 'absolute'
-  el.style.inset = '0'
-  el.style.pointerEvents = 'none'
-  el.style.userSelect = 'none'
-  el.style.setProperty('-webkit-user-select', 'none') // Safari has only the prefixed property
-  paint(el, wm, scale)
+export function createWatermarkLayer(wm: ResolvedWatermark, scale = 1, opts: WatermarkLayerOptions = {}): HTMLElement {
+  const doc = opts.doc ?? document
+  if (!opts.doc) ensureStyles('odv-watermark-styles', WATERMARK_CSS)
+  const el = doc.createElement('img')
+  restoreLayer(el, opts)
+  styleLayer(el, wm, scale, !!opts.fixed)
   return el
 }
 
-/** CSS for print-frame overlays: `<div class="odv-watermark odv-watermark-print">` (no inline styles needed). */
-export function watermarkPrintCss(wm: ResolvedWatermark, scale = 1): string {
-  const tile = watermarkTile(wm)
+/** The attributes that make an element the overlay (everything but its style). */
+function restoreLayer(el: HTMLElement, opts: WatermarkLayerOptions): void {
+  el.setAttribute('class', opts.print ? `odv-watermark odv-watermark-print${opts.fixed ? ' odv-watermark-fixed' : ''}` : 'odv-watermark')
+  el.setAttribute('data-odv-watermark', '')
+  el.setAttribute('aria-hidden', 'true')
+  el.setAttribute('alt', '')
+  el.setAttribute('src', BLANK)
+  el.setAttribute('draggable', 'false')
+  el.removeAttribute('hidden')
+  el.removeAttribute('srcset')
+}
+
+/** Whether the overlay still looks the way it was made. */
+function isIntact(el: HTMLElement): boolean {
+  const st = stateOf.get(el)
   return (
-    `.odv-watermark-print{background-image:url("${tile.url}");` +
-    `background-size:${+(tile.width * scale).toFixed(2)}px ${+(tile.height * scale).toFixed(2)}px}` +
-    // A fixed box is repeated by the browser on every printed sheet (see WATERMARK_FIXED_HTML).
-    `.odv-watermark-fixed{position:fixed}`
+    !!st &&
+    el.getAttribute('style') === st.css &&
+    el.getAttribute('src') === BLANK &&
+    el.hasAttribute('data-odv-watermark') &&
+    el.getAttribute('aria-hidden') === 'true' &&
+    !el.hasAttribute('hidden') &&
+    !el.hasAttribute('srcset')
   )
 }
 
-/** Markup for a print-frame overlay (styled by {@link watermarkPrintCss}). */
+/**
+ * In a print frame, replace every overlay placeholder written into its markup (see
+ * {@link WATERMARK_PRINT_HTML}) and every clone of a live overlay by a hardened one. It has to happen
+ * here: an inline `style` attribute in the markup would be blocked by a strict CSP, styles set through
+ * the CSSOM are not.
+ */
+export function hardenPrintWatermarks(doc: Document, wm: ResolvedWatermark, scale = 1): void {
+  for (const el of Array.from(doc.querySelectorAll('[data-odv-watermark]'))) {
+    const fixed = el.classList.contains('odv-watermark-fixed')
+    const layer = createWatermarkLayer(wm, scale, { doc, fixed, print: true })
+    el.replaceWith(layer)
+    // The page is a stacking context of its own, and it and everything above it lose their pseudo-elements.
+    layer.parentElement?.style.setProperty('isolation', 'isolate', 'important')
+    for (let a = layer.parentElement; a; a = a.parentElement) a.setAttribute('data-odv-watermark-host', '')
+  }
+}
+
+/** Markup for a print-frame overlay: a placeholder, replaced by {@link hardenPrintWatermarks}. */
 export const WATERMARK_PRINT_HTML =
   '<div class="odv-watermark odv-watermark-print" data-odv-watermark aria-hidden="true"></div>'
 
@@ -180,22 +274,58 @@ export interface WatermarkManager {
 interface Target {
   el: HTMLElement
   layer?: HTMLElement
-  /** Inline `position` to restore, set when we made the element a positioned container. */
-  restorePosition?: string
+  /** What the page element had inline before we borrowed it (`undefined`: we did not touch the property). */
+  saved: { position?: [string, string]; isolation?: [string, string] }
+  /** The page and its ancestors up to the host, marked for {@link WATERMARK_CSS}. */
+  marked?: Element[]
 }
 
 /** Elements that cannot hold children: overlay their parent instead. */
 const VOID_PAGES = new Set(['IMG', 'CANVAS', 'VIDEO', 'AUDIO', 'IFRAME', 'SVG', 'OBJECT', 'EMBED'])
 
+const inline = (el: HTMLElement, prop: string): [string, string] => [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]
+/** `!important`, written only when it is not already so (a needless write is a mutation record). */
+const forceInline = (el: HTMLElement, prop: string, value: string): void => {
+  if (el.style.getPropertyValue(prop) !== value || el.style.getPropertyPriority(prop) !== 'important') el.style.setProperty(prop, value, 'important')
+}
+const putBack = (el: HTMLElement, prop: string, [value, priority]: [string, string]): void => {
+  if (value) el.style.setProperty(prop, value, priority)
+  else el.style.removeProperty(prop)
+}
+
 export function createWatermarkManager(initial?: WatermarkInput | null): WatermarkManager {
   let wm = resolveWatermark(initial)
   let scale = 1
   let targets: Target[] = []
+  /** The viewer's host: the top of the chain of elements whose pseudo-elements are switched off. */
+  let root: HTMLElement | undefined
   let observer: MutationObserver | undefined
 
   function isStatic(el: HTMLElement): boolean {
     const p = getComputedStyle(el).position
     return !p || p === 'static'
+  }
+
+  /** Make the page the overlay's containing block and stacking context, `!important` so a document rule cannot undo it. */
+  function claim(t: Target): void {
+    const { el } = t
+    if (t.saved.position === undefined && isStatic(el)) t.saved.position = inline(el, 'position')
+    if (t.saved.position !== undefined) forceInline(el, 'position', 'relative')
+    if (t.saved.isolation === undefined) t.saved.isolation = inline(el, 'isolation')
+    forceInline(el, 'isolation', 'isolate')
+    if (!t.marked) {
+      t.marked = [el]
+      if (root?.contains(el)) for (let a = el.parentElement; a; a = a === root ? null : a.parentElement) t.marked.push(a)
+    }
+    for (const m of t.marked) if (!m.hasAttribute('data-odv-watermark-host')) m.setAttribute('data-odv-watermark-host', '')
+  }
+
+  function release(t: Target): void {
+    if (t.saved.position) putBack(t.el, 'position', t.saved.position)
+    if (t.saved.isolation) putBack(t.el, 'isolation', t.saved.isolation)
+    t.saved = {}
+    t.marked?.forEach((m) => m.removeAttribute('data-odv-watermark-host'))
+    t.marked = undefined
   }
 
   /** Bring every target in line with the current watermark/scale. */
@@ -204,21 +334,21 @@ export function createWatermarkManager(initial?: WatermarkInput | null): Waterma
       if (!wm) {
         t.layer?.remove()
         t.layer = undefined
-        if (t.restorePosition !== undefined) t.el.style.position = t.restorePosition
-        t.restorePosition = undefined
+        release(t)
         continue
       }
-      if (t.restorePosition === undefined && isStatic(t.el)) {
-        t.restorePosition = t.el.style.position
-        t.el.style.position = 'relative'
-      }
+      claim(t)
       if (!t.layer) t.layer = createWatermarkLayer(wm, scale)
       else {
-        const cur = resolvedOf.get(t.layer)
-        if (cur?.wm !== wm || cur.scale !== scale) paint(t.layer, wm, scale)
+        const cur = stateOf.get(t.layer)
+        if (cur?.wm !== wm || cur.scale !== scale || !isIntact(t.layer)) {
+          restoreLayer(t.layer, {})
+          styleLayer(t.layer, wm, scale, false)
+        }
       }
-      // Renderers that rebuild a page (PDF virtualization) drop our child: put it back.
-      if (t.layer.parentNode !== t.el) t.el.appendChild(t.layer)
+      // Renderers that rebuild a page (PDF virtualization) drop our child, and a document can add elements
+      // after it: keep it there, and last, so that it wins every z-index tie.
+      if (t.layer.parentNode !== t.el || t.layer.nextSibling) t.el.appendChild(t.layer)
     }
   }
 
@@ -227,7 +357,10 @@ export function createWatermarkManager(initial?: WatermarkInput | null): Waterma
     observer = undefined
     if (!wm || targets.length === 0 || typeof MutationObserver === 'undefined') return
     observer = new MutationObserver(sync)
-    for (const t of targets) observer.observe(t.el, { childList: true })
+    for (const t of targets) {
+      observer.observe(t.el, { childList: true })
+      if (t.layer) observer.observe(t.layer, { attributes: true })
+    }
   }
 
   function clearTargets(): void {
@@ -249,7 +382,8 @@ export function createWatermarkManager(initial?: WatermarkInput | null): Waterma
       const els = (pages.length ? pages : [fallback]).map((p) =>
         VOID_PAGES.has(p.tagName.toUpperCase()) ? (p.parentElement ?? fallback) : p,
       )
-      targets = [...new Set(els)].map((el) => ({ el }))
+      root = fallback
+      targets = [...new Set(els)].map((el) => ({ el, saved: {} }))
       sync()
       observe()
     },

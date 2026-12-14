@@ -120,6 +120,46 @@ describe('createViewer watermark', () => {
     expect(layers(page)).toHaveLength(1)
   })
 
+  it('keeps the overlay hardened: inline important, top z-index, a replaced element, last in its page', async () => {
+    viewer = createViewer({ host, watermark: 'X' })
+    await viewer.load(bytes, { type: 'pdf' })
+    const page = viewer.getResult()!.pages![0]!
+    const layer = layers(page)[0]!
+    expect(layer.tagName).toBe('IMG') // no ::before / ::after is generated for a replaced element
+    for (const prop of ['all', 'display', 'position', 'z-index', 'width', 'height', 'pointer-events', 'background-image']) {
+      expect(layer.style.getPropertyPriority(prop), prop).toBe('important')
+    }
+    expect(layer.style.getPropertyValue('z-index')).toBe('2147483647')
+    // The page is its own stacking context (so that z-index stays inside it) and wins no pseudo-element contest.
+    expect(page.style.getPropertyValue('isolation')).toBe('isolate')
+    expect(page.hasAttribute('data-odv-watermark-host')).toBe(true)
+    expect(host.hasAttribute('data-odv-watermark-host')).toBe(true) // everything above the page, up to the host
+
+    // Something added after it moves it back to the end; so does a change to it.
+    const late = document.createElement('div')
+    page.appendChild(late)
+    layer.setAttribute('style', 'display:none')
+    layer.removeAttribute('aria-hidden')
+    await tick()
+    expect(page.lastElementChild).toBe(layer)
+    expect(layer.style.getPropertyValue('display')).toBe('block')
+    expect(layer.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('gives the page back as it was: position, isolation, marks', async () => {
+    viewer = createViewer({ host })
+    await viewer.load(bytes, { type: 'pdf' })
+    const page = viewer.getResult()!.pages![0]!
+    page.style.isolation = 'auto'
+    viewer.setWatermark('ONE')
+    expect(page.style.getPropertyValue('isolation')).toBe('isolate')
+    viewer.setWatermark(undefined)
+    expect(page.style.getPropertyValue('isolation')).toBe('auto')
+    expect(page.style.position).toBe('')
+    expect(page.hasAttribute('data-odv-watermark-host')).toBe(false)
+    expect(host.hasAttribute('data-odv-watermark-host')).toBe(false)
+  })
+
   it('overlays the whole host for page-less formats and parents of void pages', async () => {
     fake.impl.mockImplementationOnce(async (o) => {
       o.container.replaceChildren()
