@@ -169,6 +169,10 @@ pnpm test:browser:chromium    # or :firefox / :webkit
 If you only want one engine locally, install only that one
 (`pnpm exec playwright install firefox`) and use its script. CI always runs all three.
 
+Each browser command actually runs **two** vitest projects, one after the other: `browser`
+(most test files, run in parallel) and `browser-perf` (the timing-sensitive files, run alone).
+See [Timing tests run alone](#timing-tests-run-alone) below for why.
+
 ---
 
 ## Step 3 — Create a branch
@@ -210,7 +214,8 @@ Pick the right test project:
 |---|---|---|---|
 | `unit` | Node | pure functions: detection, parsers, string/byte helpers | `test/unit/*.test.ts` |
 | `dom` | happy-dom | renderers that only need a DOM, React components, download/print | `test/dom/*.test.{ts,tsx}` |
-| `browser` | headless Chromium, Firefox and WebKit | anything that needs a real engine: pdf.js, docx-preview, SheetJS, pptx-preview, canvas; also real layout, `content-visibility`, DOMPurify and timing (code/text views, Markdown fences) | `test/browser/*.test.ts` |
+| `browser` | headless Chromium, Firefox and WebKit | anything that needs a real engine: pdf.js, docx-preview, SheetJS, pptx-preview, canvas; also real layout, `content-visibility`, DOMPurify and timing (code/text views, Markdown fences) | `test/browser/*.test.ts` (except the files listed in `PERF_FILES`) |
+| `browser-perf` | the same three engines, one file at a time | browser tests whose assertions are about **time**: frame gaps, milliseconds per scroll, lazy vs. full layout | the files listed in `PERF_FILES` in `vitest.config.ts` |
 
 Tips:
 
@@ -237,9 +242,34 @@ pnpm test:watch                            # same, re-runs on save
 pnpm exec vitest run --project dom test/dom/docx.test.ts   # one file
 pnpm test:browser                          # real engines in Chromium, Firefox and WebKit (see Step 2)
 pnpm test:browser:firefox                  # the same suite in one engine (or :chromium / :webkit)
+pnpm test:browser:perf                     # only the timing files, in all engines
 pnpm exec vitest run --project browser -t "pptx"           # filter by test name
 pnpm exec vitest run --project browser --browser.name=webkit test/browser/zoom.test.ts   # one file, one engine
+pnpm exec vitest run --project browser-perf --browser.name=webkit                        # the timing files in one engine
 ```
+
+When you run one file by path, use `--project browser-perf` if the file is listed in
+`PERF_FILES`, and `--project browser` otherwise (the wrong project reports "No test files found").
+
+#### Timing tests run alone
+
+Vitest's browser mode opens every test file as an iframe inside **one** browser page, and
+runs several at once to be fast. Those iframes share a single main thread. That is fine for
+ordinary tests, but a test that measures time ("the page never freezes for more than 400 ms",
+"scrolling costs less than 150 ms per frame") can fail at random when a heavy neighbour
+(a 100 000-row spreadsheet, a 300-page document) happens to be busy at the same moment. It
+shows up mostly in WebKit, which is the slowest of the three engines on this kind of work.
+
+So the files that measure time live in a second project, `browser-perf`. It uses the same
+engines and settings as `browser`, but with `fileParallelism: false`, so only one file runs
+at a time. The package scripts run `browser` first and `browser-perf` after it, never together,
+and CI does the same in two steps of each `browser (<engine>)` job. The limits in those tests
+are unchanged; only the noise is removed.
+
+When you add a test that asserts on elapsed time, add its file to the `PERF_FILES` list at the
+top of `vitest.config.ts` (a file can only be in one project: the `browser` project excludes
+that list). Tests that only use generous guards ("under 10 s, catches a hang") or compare two
+measurements taken in the same run do not need it.
 
 #### When a browser test fails in only one engine
 

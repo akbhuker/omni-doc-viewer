@@ -2,7 +2,41 @@ import { defineConfig } from 'vitest/config'
 import { playwright } from '@vitest/browser-playwright'
 
 /**
- * Three test projects:
+ * Browser test files that assert on timing (frame gaps, ms per scroll, wall-clock budgets). Vitest's browser mode
+ * runs test files in parallel as iframes of ONE page, so they share a main thread: a heavy file (100k-row sheets,
+ * 300-page documents) stalls another file's frame probe and fails it by chance, mostly on WebKit. These files
+ * therefore run alone, one at a time, in the `browser-perf` project; the `browser` project runs everything else.
+ * Add a file here when it measures time; each file belongs to exactly one of the two projects.
+ */
+const PERF_FILES = [
+  'test/browser/office.perf.test.ts', // 300-page DOCX / 200-slide PPTX: lazy layout vs. full layout
+  'test/browser/xlsx-worker.test.ts', // the page keeps painting while a big workbook opens (longest frame gap)
+  'test/browser/xlsx-fontstyle.test.ts', // 100k x 10 styled sheet: scan and per-scroll cost
+  'test/browser/xlsx-excel.test.ts', // 100k styled rows: per-scroll cost
+  'test/browser/archive-guard.test.ts', // zip bombs must be refused in under 1.5 s (failed at 11 s next to heavy files in WebKit)
+]
+
+/** Everything the two browser projects share: the engines, the provider and the custom commands. */
+const browserSettings = () => ({
+  enabled: true,
+  headless: true,
+  // Failure screenshots are named after the test; keep them off so
+  // long names (data: URLs) can't break the run.
+  screenshotFailures: false,
+  provider: playwright(),
+  commands: {
+    // Playwright's Page API works in all three engines (the raw DevTools `cdp()` is Chromium-only).
+    // Emulates the `print` / `screen` media type for the whole page, iframes included; null resets it.
+    // Typed in test/browser/commands.d.ts.
+    emulateMedia: async (ctx: { page: { emulateMedia(o: { media: 'print' | 'screen' | null }): Promise<void> } }, media: 'print' | 'screen' | null) => {
+      await ctx.page.emulateMedia({ media })
+    },
+  },
+  instances: [{ browser: 'chromium' as const }, { browser: 'firefox' as const }, { browser: 'webkit' as const }],
+})
+
+/**
+ * Test projects:
  *  - unit:    pure functions, Node environment (detection, parsers, indexes)
  *  - dom:     renderers / viewer controller / React components in happy-dom
  *  - dom-worker: the spreadsheet-related dom tests again, with a Worker stand-in (messages instead of direct calls)
@@ -11,6 +45,10 @@ import { playwright } from '@vitest/browser-playwright'
  *             `pnpm test:browser` after `pnpm exec playwright install chromium firefox webkit`
  *             and `pnpm samples`. To run one engine: `pnpm test:browser:firefox`
  *             (or :chromium / :webkit), which passes vitest's `--browser` filter.
+ *  - browser-perf: the timing-sensitive browser files (PERF_FILES above), same engines and settings, but one file at
+ *             a time so nothing else competes for the page's main thread while they measure. `pnpm test:browser`
+ *             runs `browser` and then `browser-perf`, never at the same time. Run it alone with
+ *             `pnpm test:browser:perf` (or `pnpm exec vitest run --project browser-perf --browser.name=webkit`).
  *
  * `pnpm test` runs unit + dom only (see package.json), so contributors without
  * a browser download still get a fast, complete local loop.
@@ -54,24 +92,19 @@ export default defineConfig({
         test: {
           name: 'browser',
           include: ['test/browser/**/*.test.ts'],
+          exclude: PERF_FILES,
           testTimeout: 30_000,
-          browser: {
-            enabled: true,
-            headless: true,
-            // Failure screenshots are named after the test; keep them off so
-            // long names (data: URLs) can't break the run.
-            screenshotFailures: false,
-            provider: playwright(),
-            commands: {
-              // Playwright's Page API works in all three engines (the raw DevTools `cdp()` is Chromium-only).
-              // Emulates the `print` / `screen` media type for the whole page, iframes included; null resets it.
-              // Typed in test/browser/commands.d.ts.
-              emulateMedia: async (ctx: { page: { emulateMedia(o: { media: 'print' | 'screen' | null }): Promise<void> } }, media: 'print' | 'screen' | null) => {
-                await ctx.page.emulateMedia({ media })
-              },
-            },
-            instances: [{ browser: 'chromium' }, { browser: 'firefox' }, { browser: 'webkit' }],
-          },
+          browser: browserSettings(),
+        },
+      },
+      {
+        // Timing-sensitive files, run alone and one at a time (see PERF_FILES). Same bounds as before: nothing is relaxed.
+        test: {
+          name: 'browser-perf',
+          include: PERF_FILES,
+          testTimeout: 30_000,
+          fileParallelism: false,
+          browser: browserSettings(),
         },
       },
     ],
