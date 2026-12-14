@@ -453,3 +453,15 @@ describe('idPrefix (DOM clobbering)', () => {
     expect(root.querySelector('a')!.getAttribute('href')).toBe('#foo')
   })
 })
+
+describe('popovers', () => {
+  it('drops the attributes that make or open a popover (it would be drawn in the top layer, outside any containment)', () => {
+    const { root } = clean(
+      '<div id="p" popover="manual">x</div><a href="#" interestfor="p" popovertarget="p" popovertargetaction="show" command="show-popover" commandfor="p">y</a><span style="color:red">z</span>',
+    )
+    for (const el of Array.from(root.querySelectorAll('*'))) {
+      expect(el.getAttributeNames().filter((n) => /^(popover|interestfor|command)/.test(n)), el.tagName).toEqual([])
+    }
+    expect(root.querySelector('span')?.getAttribute('style')).toContain('color')
+  })
+})

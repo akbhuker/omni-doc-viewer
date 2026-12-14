@@ -1,4 +1,5 @@
 import { ensureStyles } from '../styles'
+import { confine } from '../contain'
 import type { RenderResult } from '../types'
 import type { ViewerController } from './types'
 
@@ -117,6 +118,9 @@ function cloneThumbnail(page: HTMLElement, width: number, size: { width: number;
   wrap.style.overflow = 'hidden'
   wrap.style.setProperty('zoom', String(width / Math.max(w, 1)))
   wrap.setAttribute('inert', '')
+  // The clone keeps the document's own CSS, and a page that asks to be `position:fixed` would otherwise be
+  // drawn over the sidebar and the application around it.
+  confine(wrap)
   wrap.appendChild(clone)
   return wrap
 }
@@ -157,6 +161,7 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
         const el = await r.thumbnails.render(i, { width })
         content = document.createElement('div')
         content.className = 'odv-thumb-content'
+        confine(content)
         content.appendChild(el)
       } else if (r.pages?.[i]) {
         const page = r.pages[i]!

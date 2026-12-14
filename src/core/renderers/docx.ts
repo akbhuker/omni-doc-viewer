@@ -1,6 +1,7 @@
 import { type Renderer } from '../types'
 import { createDomSearchProvider } from '../search/dom'
 import { ensureStyles } from '../styles'
+import { confine } from '../contain'
 import { createDocxOutline } from './docx-outline'
 import { assertArchiveSafe } from '../zip-guard'
 import { loadSanitizer } from '../sanitize'
@@ -27,6 +28,12 @@ const DOCX_CLASS = 'odv-docx-content'
  * text extraction, selection, thumbnails and print are unaffected; the fixed
  * `contain-intrinsic-size` (Letter, then each page's own size, see
  * {@link sizePages}) keeps its box, and thus the scrollbar, at the right size.
+ * `content-visibility:auto` implies paint containment; it is also written out, for browsers that
+ * have `contain` but not `content-visibility`, so a page's own content never paints outside the page.
+ *
+ * The boundary that matters is the `.odv-docx` root made in {@link render} (see `confine`): the
+ * document's own CSS can reach the pages and the wrapper too (a crafted font name closes its rule and
+ * adds a `position:fixed` one), and an element that is itself fixed is not held by its own containment.
  */
 const DOCX_CSS = `
 .odv-docx .odv-docx-content-wrapper,.odv-docx .docx-wrapper{background:transparent!important;padding:0!important;
@@ -34,7 +41,7 @@ const DOCX_CSS = `
 .odv-docx .odv-docx-content-wrapper>section,.odv-docx .docx-wrapper>section{margin-bottom:0!important;
   background:var(--odv-page-bg,#fff)!important;box-shadow:var(--odv-page-shadow,0 1px 4px rgba(0,0,0,.18))!important;
   flex:0 0 auto;max-width:var(--odv-page-max-width,100%);box-sizing:border-box;
-  content-visibility:auto;contain-intrinsic-size:auto 816px auto 1056px}
+  content-visibility:auto;contain:paint;contain-intrinsic-size:auto 816px auto 1056px}
 `
 
 /** Tags the engine must never get to create: they load or run whatever the document names. */
@@ -139,6 +146,7 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   ensureStyles('odv-docx-styles', DOCX_CSS)
   const wrapper = document.createElement('div')
   wrapper.className = 'odv-docx'
+  confine(wrapper, { fitPages: true })
   container.appendChild(wrapper)
 
   const purify = await loadSanitizer().catch(() => undefined)

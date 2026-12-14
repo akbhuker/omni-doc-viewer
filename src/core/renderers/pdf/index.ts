@@ -1,5 +1,6 @@
 import { RenderError, type PdfPasswordReason, type Renderer } from '../../types'
 import { resolveMessages } from '../../messages'
+import { confine } from '../../contain'
 import { joinPages, pdfItemsText } from '../../text-extract'
 import { injectPdfLayerStyles } from './css'
 import { createLinkService } from './links'
@@ -181,6 +182,9 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
     const pageEl = document.createElement('div')
     pageEl.className = 'odv-pdf-page'
     pageEl.style.position = 'relative'
+    // A link annotation's rectangle comes from the file and may lie far outside its page: it must not cover (or take
+    // the clicks of) the page around the viewer. `contain: paint` clips it, and its hit area, to the page.
+    confine(pageEl)
     // Fit the container by default; <DocViewer>/createViewer set `--odv-page-max-width: none`
     // while paginating so zoomed pages can outgrow the viewport and scroll.
     pageEl.style.maxWidth = 'var(--odv-page-max-width, 100%)'

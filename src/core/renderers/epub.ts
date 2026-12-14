@@ -475,7 +475,7 @@ export const render: Renderer = async (input: RendererInput) => {
       fragment = sanitizer.sanitize(body, {
         RETURN_DOM_FRAGMENT: true,
         FORBID_TAGS,
-        FORBID_ATTR: ['style', 'class', 'srcset', 'xmlns', 'xml:base'],
+        FORBID_ATTR: ['style', 'class', 'srcset', 'xmlns', 'xml:base', 'popover', 'popovertarget', 'popovertargetaction', 'interestfor', 'command', 'commandfor'],
         ALLOW_DATA_ATTR: false,
         ALLOW_ARIA_ATTR: true,
         USE_PROFILES: { html: true, svg: true },
