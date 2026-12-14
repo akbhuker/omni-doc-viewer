@@ -30,9 +30,13 @@ function workbook(): Uint8Array {
   return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer)
 }
 
-describe('archive guard in Chrome', () => {
-  it('has the native inflater, which the guard uses', () => {
-    expect(() => new DecompressionStream('deflate-raw')).not.toThrow()
+describe('archive guard in the browser', () => {
+  it('has a DecompressionStream, or the guard falls back to its own decoder', async () => {
+    const has = typeof DecompressionStream === 'function'
+    if (has) expect(() => new DecompressionStream('deflate-raw')).not.toThrow()
+    // Either way the probe settles (it never throws) and the guard can run.
+    expect(typeof (await nativeIsStrict())).toBe('boolean')
+    if (!has) expect(await nativeIsStrict()).toBe(false)
   })
 
   it('lets the ordinary sample files through to the real engines', async () => {
@@ -96,25 +100,39 @@ describe('archive guard in Chrome', () => {
     expect(nativeMs).toBeLessThan(1500)
   })
 
-  it('refuses archives whose headers disagree, with whichever inflater the browser allows', { timeout: 60_000 }, async () => {
-    console.log(`Chrome's DecompressionStream is strict about stream ends: ${await nativeIsStrict()}`)
-    const bomb = await rawDeflate(60_000_000)
-    const code = async (bytes: Uint8Array, format: 'docx' | 'xlsx') => (await thrown(assertArchiveSafe(bytes, format)))?.code
-    // central: stored; local: deflate (SheetJS reads the local header)
-    expect(await code(craftZip([stored('a', 'x'), { name: 'b.xml', data: bomb, size: bomb.length, method: 0, local: { method: 8, usize: 60_000_000 } }]), 'xlsx')).toBe('ARCHIVE_INVALID')
-    // central size cut short of the real stream (SheetJS inflates to the end of the stream)
-    expect(await code(craftZip([{ name: 'b.xml', data: bomb, size: 1000, csize: 1000, local: { csize: 1000 } }]), 'xlsx')).toBe('ARCHIVE_INVALID')
-    // bytes after the end of an entry's deflate stream
-    const small = await rawDeflate(new Uint8Array(5000).fill(97))
-    const padded = new Uint8Array(small.length + 4)
-    padded.set(small)
-    expect(await code(craftZip([{ name: 'b.xml', data: padded, size: 5000 }]), 'docx')).toBe('ARCHIVE_INVALID')
-    expect(await code(craftZip([{ name: 'b.xml', data: small, size: 5000 }]), 'docx')).toBeUndefined()
-    // end record far from the end of the file, and data in front of the archive
-    // Anything after the end record is refused outright, so engines and guard can't pick different records.
-    expect(await code(craftZip([{ name: 'b.xml', data: bomb, size: 1000 }], { trailing: new Uint8Array(70_000) }), 'docx')).toBe('ARCHIVE_INVALID')
-    expect(await code(craftZip([stored('a', 'x')], { prefix: new Uint8Array(10) }), 'docx')).toBe('ARCHIVE_INVALID')
-  })
+  // The guard picks its inflater at run time: the browser's DecompressionStream when it is strict about stream
+  // ends, else the built-in JS decoder. Which one a given engine takes is not under our control, so the same
+  // checks run against each inflater by name (a lax native stream is never used by the guard, so that case is
+  // skipped for it) and once more in the default mode, which is the path real users get.
+  for (const inflater of ['auto', 'js', 'native'] as const) {
+    it(`refuses archives whose headers disagree (${inflater} inflater)`, { timeout: 60_000 }, async (ctx) => {
+      const strict = await nativeIsStrict()
+      console.log(`${navigator.userAgent.match(/(Firefox|Chrome|Version)\/[\d.]+/)?.[0]}: DecompressionStream is strict about stream ends: ${strict}`)
+      if (inflater === 'native' && !strict) return ctx.skip('this engine\'s DecompressionStream is lax about stream ends, so the guard never uses it')
+      const mode = inflater === 'auto' ? {} : { inflater }
+      const bomb = await rawDeflate(60_000_000)
+      const code = async (bytes: Uint8Array, format: 'docx' | 'xlsx') => (await thrown(assertArchiveSafe(bytes, format, undefined, mode)))?.code
+      // central: stored; local: deflate (SheetJS reads the local header)
+      expect(await code(craftZip([stored('a', 'x'), { name: 'b.xml', data: bomb, size: bomb.length, method: 0, local: { method: 8, usize: 60_000_000 } }]), 'xlsx')).toBe('ARCHIVE_INVALID')
+      // central size cut short of the real stream (SheetJS inflates to the end of the stream)
+      expect(await code(craftZip([{ name: 'b.xml', data: bomb, size: 1000, csize: 1000, local: { csize: 1000 } }]), 'xlsx')).toBe('ARCHIVE_INVALID')
+      // bytes after the end of an entry's deflate stream
+      const small = await rawDeflate(new Uint8Array(5000).fill(97))
+      const padded = new Uint8Array(small.length + 4)
+      padded.set(small)
+      expect(await code(craftZip([{ name: 'b.xml', data: padded, size: 5000 }]), 'docx')).toBe('ARCHIVE_INVALID')
+      expect(await code(craftZip([{ name: 'b.xml', data: small, size: 5000 }]), 'docx')).toBeUndefined()
+      // a stream cut short
+      expect(await code(craftZip([{ name: 'b.xml', data: small.subarray(0, small.length - 2), size: 5000 }]), 'docx')).toBe('ARCHIVE_INVALID')
+      // a real bomb is refused whichever inflater counts it
+      const lying = lieAboutSize(await withZeroEntry(workbook(), 'xl/worksheets/bomb.xml', 60_000_000), 'xl/worksheets/bomb.xml', 1000)
+      expect(await code(lying, 'xlsx')).toBe('ARCHIVE_TOO_LARGE')
+      // end record far from the end of the file, and data in front of the archive
+      // Anything after the end record is refused outright, so engines and guard can't pick different records.
+      expect(await code(craftZip([{ name: 'b.xml', data: bomb, size: 1000 }], { trailing: new Uint8Array(70_000) }), 'docx')).toBe('ARCHIVE_INVALID')
+      expect(await code(craftZip([stored('a', 'x')], { prefix: new Uint8Array(10) }), 'docx')).toBe('ARCHIVE_INVALID')
+    })
+  }
 
   it('does not scan non-zip input', async () => {
     const csv = new Uint8Array(100_000_000).fill(0x2c)

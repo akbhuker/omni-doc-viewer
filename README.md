@@ -1364,6 +1364,12 @@ Targets modern evergreen browsers — **Chrome / Edge 125+, Firefox 128+ (ESR), 
 
 There is no IE11 support.
 
+**Tested engines.** The real-browser test suite runs in CI on all three engines: Chromium (Chrome, Edge), Firefox and WebKit (Safari). Differences between them that the library works around, or that you may notice:
+
+- **Large text and code files** are laid out lazily with CSS `content-visibility:auto`. Firefox leaves the skipped (off-screen) parts out of its own selection text, so the library rebuilds the full text when you copy; Chrome and Safari need no help.
+- **Search highlights** use the CSS Custom Highlight API where it exists, and `<mark>` elements otherwise. Safari adds highlights slowly one by one, so very large result sets are painted in batches.
+- **Safari** only knows `-webkit-user-select`; the watermark and the toolbar set both forms.
+
 ---
 
 ## TypeScript
@@ -1483,7 +1489,8 @@ pnpm install
 pnpm dev:demo       # Vite playground — drag-drop any format, works offline
 pnpm build          # ESM + CJS + .d.ts for "." and "./react"
 pnpm test           # vitest: unit (node) + dom (happy-dom) projects
-pnpm test:browser   # real engines in headless Chromium (needs: pnpm exec playwright install chromium)
+pnpm test:browser   # real engines in headless Chromium, Firefox and WebKit (needs: pnpm exec playwright install chromium firefox webkit)
+pnpm test:browser:firefox   # one engine only (or :chromium / :webkit)
 pnpm typecheck      # tsc --noEmit
 pnpm lint           # eslint
 pnpm verify         # lint + typecheck + test (run before a PR)

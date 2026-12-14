@@ -29,8 +29,14 @@ jobs:
       - run: pnpm audit --prod --audit-level=high
 
   browser:
-    # Real-engine smoke tests (pdf.js, docx-preview, SheetJS, pptx-preview) in headless Chromium.
+    # Real-engine tests (pdf.js, docx-preview, SheetJS, pptx-preview, ...) in headless Chromium, Firefox and
+    # WebKit (Safari's engine), one job per browser so a failure names the engine.
+    name: browser (${{ matrix.browser }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -41,7 +47,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
+      # Only the browser this job tests (plus the system libraries it needs).
+      - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
       - run: pnpm samples
       - run: pnpm fixtures
-      - run: pnpm test:browser
+      - run: pnpm test:browser:${{ matrix.browser }}

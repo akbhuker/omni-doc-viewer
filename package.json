@@ -85,6 +85,9 @@
     "prepare": "husky || true",
     "prepublishOnly": "pnpm build",
     "test:browser": "vitest run --project browser",
+    "test:browser:chromium": "vitest run --project browser --browser.name=chromium",
+    "test:browser:firefox": "vitest run --project browser --browser.name=firefox",
+    "test:browser:webkit": "vitest run --project browser --browser.name=webkit",
     "fixtures": "node scripts/make-fixtures.mjs"
   },
   "dependencies": {

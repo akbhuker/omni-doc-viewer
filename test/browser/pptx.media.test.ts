@@ -20,11 +20,8 @@ describe('pptx media handling', () => {
     const img = container.querySelector<HTMLImageElement>('.pptx-preview-slide-wrapper img')!
     expect(img).not.toBeNull()
     expect(img.src).toMatch(/^blob:/)
-    await new Promise<void>((resolve, reject) => {
-      if (img.complete && img.naturalWidth > 0) return resolve()
-      img.onload = () => resolve()
-      img.onerror = () => reject(new Error('image failed to load'))
-    })
+    // decode() settles once the image is fully loaded and decoded (a plain `complete`/`onload` check raced in Firefox).
+    await img.decode()
     expect(img.naturalWidth).toBe(2)
 
     const url = img.src
