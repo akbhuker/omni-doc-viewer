@@ -28,6 +28,7 @@ export {
   type XlsxTuning,
   type HtmlTuning,
   type CodeTuning,
+  type ArchiveLimits,
   type AnyDocType,
   type RendererLoader,
   type RendererRegistration,

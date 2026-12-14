@@ -62,6 +62,7 @@ export {
   type RendererRegistration,
   type HtmlTuning,
   type CodeTuning,
+  type ArchiveLimits,
   type Base64Source,
   type FetchOptions,
   type ProgressCallback,

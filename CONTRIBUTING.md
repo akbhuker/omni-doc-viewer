@@ -65,6 +65,7 @@ omni-doc-viewer/
 │  │  ├─ index.ts              #   public exports
 │  │  ├─ render.ts             #   renderDocument(): normalize → detect → lazy-load engine → render
 │  │  ├─ detect.ts             #   format detection (extension, MIME, magic bytes)
+│  │  ├─ zip-guard.ts          #   zip-bomb pre-check run by the docx/pptx/xlsx renderers (see test/unit/zip-guard.test.ts)
 │  │  ├─ source.ts             #   normalizeSource(): URL/File/Blob/bytes → Uint8Array (+ progress, auth)
 │  │  ├─ types.ts              #   all public types and error classes
 │  │  ├─ mime.ts               #   MIME/extension tables

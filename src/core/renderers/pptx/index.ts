@@ -1,4 +1,5 @@
 import { RenderError, type Renderer, type RendererInput } from '../../types'
+import { assertArchiveSafe } from '../../zip-guard'
 import { rasterizeMetafile } from './metafile'
 import { createDomSearchProvider } from '../../search/dom'
 import { inspectPptx, type PptxInspection } from './inspect'
@@ -304,6 +305,7 @@ async function patchPlaceholderPictures(zip: any): Promise<boolean> {
 }
 
 export const render: Renderer = async ({ container, bytes, options, warn, signal }) => {
+  await assertArchiveSafe(bytes, 'pptx', options.limits, { signal })
   const { init }: any = await import('pptx-preview')
 
   const host = document.createElement('div')

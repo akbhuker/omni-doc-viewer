@@ -2,6 +2,7 @@ import { type Renderer } from '../types'
 import { createDomSearchProvider } from '../search/dom'
 import { ensureStyles } from '../styles'
 import { createDocxOutline } from './docx-outline'
+import { assertArchiveSafe } from '../zip-guard'
 
 /**
  * docx-preview ships a grey, padded wrapper meant for standalone use; inside
@@ -15,7 +16,8 @@ const DOCX_CSS = `
   flex:0 0 auto;max-width:var(--odv-page-max-width,100%);box-sizing:border-box}
 `
 
-export const render: Renderer = async ({ container, bytes, options }) => {
+export const render: Renderer = async ({ container, bytes, options, signal }) => {
+  await assertArchiveSafe(bytes, 'docx', options.limits, { signal })
   const { renderAsync }: any = await import('docx-preview')
 
   ensureStyles('odv-docx-styles', DOCX_CSS)

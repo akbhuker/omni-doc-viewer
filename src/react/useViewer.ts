@@ -71,7 +71,7 @@ export function useViewer(input: UseViewerInput): {
   )
 
   const latest = useLatest(input)
-  const key = tuningKey({ pdf: input.pdf, pptx: input.pptx, docx: input.docx, csv: input.csv, xlsx: input.xlsx, html: input.html, code: input.code })
+  const key = tuningKey({ pdf: input.pdf, pptx: input.pptx, docx: input.docx, csv: input.csv, xlsx: input.xlsx, html: input.html, code: input.code, limits: input.limits })
 
   useEffect(() => {
     const host = hostRef.current
@@ -99,9 +99,9 @@ export function useViewer(input: UseViewerInput): {
       createdFor.current = { pagination }
       controller.subscribe(setState)
     }
-    const { pdf, pptx, docx, csv, xlsx, html, code, fetchOptions, theme, renderers, fallback } = latest.current
+    const { pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback } = latest.current
     controller
-      .load(source, { type, pdf, pptx, docx, csv, xlsx, html, code, fetchOptions, theme, renderers, fallback })
+      .load(source, { type, pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback })
       .catch(() => {
       /* surfaced through state + onError */
     })

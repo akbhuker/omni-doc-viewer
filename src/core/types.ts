@@ -100,6 +100,21 @@ export interface RenderTuning {
   xlsx?: XlsxTuning
   html?: HtmlTuning
   code?: CodeTuning
+  /** Safety limits for archive-based formats (see {@link ArchiveLimits}). */
+  limits?: ArchiveLimits
+}
+
+/**
+ * Zip-bomb limits for `.docx`, `.pptx`, `.xlsx` (and friends) and, as the book-wide budget, `.epub`.
+ * The archive is inflated once before the engine sees it, counting what it REALLY produces (the sizes
+ * in the file's headers are not trusted); beyond a limit the render rejects with `RenderError`
+ * `ARCHIVE_TOO_LARGE`. All optional.
+ */
+export interface ArchiveLimits {
+  /** Most bytes the whole archive may inflate to. Default 1 GiB (EPUB: 200 MB). */
+  maxUncompressedBytes?: number
+  /** Most a single part (over 10 MB) may expand compared with its stored size. Default 200 (EPUB: 150). */
+  maxCompressionRatio?: number
 }
 
 /** Source code / JSON / Markdown code-fence options. */
