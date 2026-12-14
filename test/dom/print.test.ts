@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { renderDocument } from '../../src/core/render'
 import { printDocument } from '../../src/core/viewer/print'
+import { resolveWatermark } from '../../src/core/viewer/watermark'
 import { makeWorkbook } from '../helpers/xlsx-fixtures'
 
 function mount(): HTMLDivElement {
@@ -140,6 +141,59 @@ describe('printDocument', () => {
     expect(p2.style.display).toBe('none')
     await Promise.resolve()
     expect(mutations).toEqual([])
+  })
+
+  describe('print frame layout', () => {
+    const css = (): string => frame()!.contentWindow!.document.head.textContent ?? ''
+    const zoomOf = (): number => Number(/\.odv-print\{zoom:([\d.]+)/.exec(css())?.[1])
+
+    it('repeats the page margin on every printed sheet, not just the first and last', () => {
+      // `@page{margin:0}` hides the browser header/footer, so margins are body padding; without
+      // `box-decoration-break:clone` sheets 2..n would run flush to the paper edge.
+      const host = document.createElement('div')
+      host.innerHTML = '<p>x</p>'
+      printDocument({ type: 'markdown', host })
+      expect(css()).toMatch(/@page\{margin:0\}/)
+      expect(css()).toMatch(/body\{[^}]*padding:12mm[^}]*box-decoration-break:clone/)
+      expect(css()).toMatch(/body\{[^}]*-webkit-box-decoration-break:clone/)
+    })
+
+    it('starts every DOCX page on its own sheet without splitting it, and drops the on-screen page chrome', () => {
+      const host = document.createElement('div')
+      host.innerHTML = '<div class="odv-docx"><div class="odv-docx-content-wrapper"><section>a</section><section>b</section></div></div>'
+      printDocument({ type: 'docx', host })
+      const rules = css()
+      expect(rules).toMatch(/\.odv-print \.odv-docx-content-wrapper>section\{[^}]*break-after:page/)
+      expect(rules).toMatch(/\.odv-print \.odv-docx-content-wrapper>section\{[^}]*break-inside:avoid/)
+      expect(rules).toMatch(/\.odv-print \.odv-docx-content-wrapper>section\{[^}]*box-shadow:none!important/)
+      expect(rules).toMatch(/\.odv-print \.odv-docx-content-wrapper>section:last-of-type\{[^}]*break-after:auto/)
+    })
+
+    it('fits a DOCX page declared in points (612pt = 816px) into the printable width instead of squeezing its text', () => {
+      const host = document.createElement('div')
+      const page = document.createElement('section')
+      page.style.width = '612pt'
+      page.textContent = 'a'
+      host.appendChild(page)
+      printDocument({ type: 'docx', host, pages: [page] })
+      expect(zoomOf()).toBeCloseTo(680 / 816, 3)
+    })
+
+    it('scales a watermarked PDF to the printable height as well as the width', async () => {
+      const tall = async (n: number) => ({ blob: new Blob([`page${n}`], { type: 'image/jpeg' }), width: 1000, height: 1800 })
+      printDocument({
+        type: 'pdf',
+        host: null,
+        bytes: new Uint8Array([1]),
+        watermark: resolveWatermark('X'),
+        renderPageImage: tall,
+        pageCount: 1,
+      })
+      await vi.waitFor(() => expect(frame()).not.toBeNull())
+      // Width alone would give 680/1000 = 0.68, a 1224px-tall image: taller than a sheet's ~1030px.
+      expect(zoomOf()).toBeLessThan(0.58)
+      expect(zoomOf() * 1800).toBeLessThanOrEqual(1030 + 0.5)
+    })
   })
 
   it('replaces canvases by images carrying their pixels, class and size', () => {

@@ -296,23 +296,27 @@ describe('watermark: printing', () => {
     })
   })
 
-  it('csv (printed from its data): the overlay wraps the whole table', async () => {
+  it('csv (printed from its data): one repeating overlay the size of a sheet, outside the table', async () => {
     const { v } = await open(csvUrl)
     const out = await capturePrint(
       () => v.print(),
       (doc) => {
-        const wrap = doc.querySelector<HTMLElement>('.odv-wm-wrap')!
-        const l = wrap.querySelector<HTMLElement>('[data-odv-watermark]')!
+        const layers = Array.from(doc.querySelectorAll<HTMLElement>('[data-odv-watermark]'))
+        const l = layers[0]!
         return {
-          rows: wrap.querySelectorAll('tbody tr').length,
+          n: layers.length,
+          rows: doc.querySelectorAll('tbody tr').length,
           bg: getComputedStyle(l).backgroundImage.slice(0, 30),
-          covers: Math.abs(l.getBoundingClientRect().height - wrap.getBoundingClientRect().height) < 1.5,
+          position: getComputedStyle(l).position,
+          inTable: !!l.closest('table'),
         }
       },
     )
+    expect(out.n).toBe(1)
     expect(out.rows).toBe(4)
     expect(out.bg).toContain('data:image/svg+xml')
-    expect(out.covers).toBe(true)
+    expect(out.position).toBe('fixed') // repeated by the browser on every printed page
+    expect(out.inTable).toBe(false)
   })
 
   it('pdf: printed as 150 dpi page images with the overlay, not from the original file', async () => {
