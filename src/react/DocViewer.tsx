@@ -148,7 +148,7 @@ export interface DocViewerProps extends RenderTuning {
   /**
    * Document outline (table of contents) sidebar, toggled from the toolbar
    * when the document has one (PDF bookmarks, DOCX/Markdown headings, PPTX
-   * slide titles). `true`, or options: `{ width?: number; defaultOpen?: boolean }`.
+   * slide titles, the EPUB table of contents). `true`, or options: `{ width?: number; defaultOpen?: boolean }`.
    * Only one sidebar is open at a time: it replaces the thumbnails.
    */
   outline?: boolean | { width?: number; defaultOpen?: boolean }
