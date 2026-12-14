@@ -1,4 +1,5 @@
 import { getInjectedCss, getStyleNonce } from '../styles'
+import { releaseConfinement } from '../contain'
 import { PRINT_TABLE_CSS } from '../table/print'
 import { resolveDocumentUrl, type DocumentBlobInput } from './download'
 import { WATERMARK_FIXED_HTML, WATERMARK_PRINT_HTML, hardenPrintWatermarks, type ResolvedWatermark } from './watermark'
@@ -97,6 +98,10 @@ export function printDocument(input: PrintInput): void {
     // Work on a clone so the live view is never touched (not even briefly).
     const live = host!
     const clone = live.cloneNode(true) as HTMLElement
+    // On screen the document is held inside its area (see `confine`). The print frame is a hidden document of its
+    // own that nothing can draw over the page from, and a box that keeps its content to its own width would only
+    // risk cutting a long document off at the first sheet, so the copy is printed without that boundary.
+    releaseConfinement(clone)
     // The clone has the same shape, so a path of child indexes finds a live node's twin.
     const twin = (el: Element): Element | undefined => {
       const path: number[] = []

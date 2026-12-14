@@ -67,6 +67,8 @@ omni-doc-viewer/
 │  │  ├─ detect.ts             #   format detection (extension, MIME, magic bytes)
 │  │  ├─ office-sanitize.ts    #   clean-up of what docx-preview / pptx-preview write into the page (scripts, unsafe links, remote
 │  │  │                          #   resources, hostile CSS); tests: test/dom/office-sanitize.test.ts, test/browser/office-hostile.test.ts
+│  │  ├─ contain.ts            #   confine(): makes the element around an untrusted document a boundary its positioned content cannot
+│  │  │                          #   leave (`contain: paint`); tests: test/browser/containment.test.ts, test/dom/contain.test.ts
 │  │  ├─ zip-guard.ts          #   zip-bomb pre-check run by the docx/pptx/xlsx renderers (see test/unit/zip-guard.test.ts)
 │  │  ├─ source.ts             #   normalizeSource(): URL/File/Blob/bytes → Uint8Array (+ progress, auth)
 │  │  ├─ types.ts              #   all public types and error classes
@@ -237,6 +239,12 @@ Tips:
   watermark tests use pure blue), draw the result into a canvas and count those pixels.
   `test/browser/watermark.tamper.test.ts` shows it, together with how to throw hostile CSS
   at a rendered document. Never screenshot a hidden element (the call waits for it to show up).
+- If a renderer puts anything from the file into the page that can position itself (a `style`
+  attribute, a generated stylesheet, a library that writes `position: absolute`), call
+  `confine()` from `src/core/contain.ts` on the element **you** create around it, and add a case
+  to `test/browser/containment.test.ts`: it puts buttons around the viewer and checks, with
+  `document.elementFromPoint` and a screenshot, that a `position: fixed` box with a huge
+  `z-index` in the document cannot cover them.
 - Name tests after the behaviour: `it('hides sheets flagged hidden in the workbook')`,
   not `it('works')`.
 

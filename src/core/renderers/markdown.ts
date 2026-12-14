@@ -3,6 +3,7 @@ import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from './text'
 import { loadSanitizer } from '../sanitize'
 import { ensureStyles } from '../styles'
+import { confine } from '../contain'
 import { cleanTitle, createDomOutline } from '../outline'
 import { TOKEN_CSS, DEFAULT_MAX_HIGHLIGHT, canHighlight, highlightHtml, languageFor, replaceWithHighlighted } from './code-highlight'
 
@@ -13,12 +14,17 @@ import { TOKEN_CSS, DEFAULT_MAX_HIGHLIGHT, canHighlight, highlightHtml, language
  * SECURITY: the file is untrusted input, so the generated HTML is run through
  * DOMPurify before it touches the DOM — this strips `<script>`, inline event
  * handlers, `javascript:` URLs, etc., preventing XSS from a malicious document.
+ *
+ * The article is also a containment boundary (see `confine`): an inline `style=""` may stay, but a
+ * `position: fixed` / `absolute` box in it is laid out against, and clipped to, the article, so a file
+ * cannot paint over (or take the clicks of) the page around the viewer.
  */
 export const render: Renderer = async ({ container, bytes, options, warn }) => {
   const source = decodeText(bytes)
 
   const article = document.createElement('article')
   article.className = 'odv-markdown'
+  confine(article, { scrollX: true })
   injectMarkdownStyles()
 
   try {
@@ -27,8 +33,13 @@ export const render: Renderer = async ({ container, bytes, options, warn }) => {
     const rawHtml = await marked.parse(source, { gfm: true, breaks: false })
     // No <style> / <link>: a stylesheet in the file is not scoped to it, it would restyle the whole page
     // (and could hide or paint over the viewer's own overlays, such as the watermark). `style=""` on an
-    // element is kept: it only reaches that element.
-    article.innerHTML = DOMPurify.sanitize(rawHtml, { FORBID_TAGS: ['style', 'link', 'meta', 'base'] })
+    // element is kept: it only reaches that element, and `confine` keeps it inside the article. A popover
+    // is shown in the browser's top layer, which no containment reaches, so the attributes that make one
+    // (and the invokers that open it on hover or click) go too.
+    article.innerHTML = DOMPurify.sanitize(rawHtml, {
+      FORBID_TAGS: ['style', 'link', 'meta', 'base'],
+      FORBID_ATTR: ['popover', 'popovertarget', 'popovertargetaction', 'interestfor', 'command', 'commandfor'],
+    })
     if (options.code?.highlight !== false) await highlightFences(article, options.code?.maxHighlightLength ?? DEFAULT_MAX_HIGHLIGHT, warn)
   } catch {
     // If parsing/sanitizing is unavailable, fall back to readable plain text.

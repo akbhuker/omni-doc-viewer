@@ -445,6 +445,8 @@ const FORBIDDEN_TAGS = new Set([
 const DROP_ATTRS = new Set([
   'srcdoc', 'srcset', 'imagesrcset', 'ping', 'formaction', 'action', 'background', 'poster', 'data', 'codebase',
   'archive', 'manifest', 'lowsrc', 'dynsrc', 'longdesc', 'usemap', 'profile', 'cite', 'icon',
+  // A popover is shown in the browser's top layer, which no containment reaches; these make one and open it.
+  'popover', 'popovertarget', 'popovertargetaction', 'interestfor', 'command', 'commandfor',
 ])
 
 /** SVG presentation attributes that can carry a `url(...)` reference. */

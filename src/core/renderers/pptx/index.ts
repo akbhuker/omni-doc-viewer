@@ -15,6 +15,7 @@ import {
 import { extractSlideTitles } from './titles'
 import { cleanTitle, createDomOutline, type OutlineEntry } from '../../outline'
 import { ensureStyles } from '../../styles'
+import { confine } from '../../contain'
 
 /**
  * PPTX rendering uses `pptx-preview` (pure front-end). Fidelity is good for
@@ -52,7 +53,7 @@ import { ensureStyles } from '../../styles'
  * is needed. The slide stays in the DOM (search, text, thumbnails, print).
  */
 const PPTX_CSS = `
-.odv-pptx .pptx-preview-slide-wrapper{content-visibility:auto}
+.odv-pptx .pptx-preview-slide-wrapper{content-visibility:auto;contain:paint}
 `
 
 const MEDIA_MIME: Record<string, string> = {
@@ -359,6 +360,8 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   host.style.display = 'flex'
   host.style.justifyContent = 'center'
   host.style.justifyContent = 'safe center' // keep a zoomed slide's left edge scrollable
+  // The boundary for everything the deck draws (see `confine`); as wide as its widest slide, so zoom still scrolls.
+  confine(host, { fitPages: true })
   container.appendChild(host)
 
   // Measure the real available width (the container must be laid out, not
