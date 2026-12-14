@@ -4,6 +4,7 @@
  * generated — no hand-made binaries are checked in — so files are
  * reproducible and inspectable, and every renderer gets exercised.
  */
+import { deflateSync } from 'node:zlib'
 import JSZip from 'jszip'
 import * as XLSX from '@e965/xlsx'
 import PptxGenJS from 'pptxgenjs'
@@ -733,3 +734,185 @@ export const SAMPLE_RTF = [
   '\\pard\\sb200 A link: {\\field{\\*\\fldinst HYPERLINK "https://github.com/"}{\\fldrslt {\\ul\\cf1 github.com}}}\\par',
   '}',
 ].join('\r\n')
+
+// ---------------------------------------------------------------------------
+// Large documents for performance tests/benchmarks (see test/browser/office.perf.test.ts).
+// ---------------------------------------------------------------------------
+
+/** CRC-32 of a buffer (PNG chunks). */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    t[n] = c >>> 0
+  }
+  return t
+})()
+function crc32(buf) {
+  let c = 0xffffffff
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+/**
+ * A decodable RGB PNG (a colour gradient with deterministic noise, so it does
+ * not compress to nothing) - stands in for a photo. `seed` makes each one differ.
+ */
+export function makeNoisePng(width = 320, height = 214, seed = 1) {
+  const row = width * 3 + 1
+  const raw = Buffer.alloc(row * height)
+  let x = (seed * 2654435761) >>> 0 || 1
+  for (let y = 0; y < height; y++) {
+    raw[y * row] = 0
+    for (let i = 0; i < width; i++) {
+      x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0
+      const o = y * row + 1 + i * 3
+      raw[o] = ((i * 255) / width + (seed * 37) + (x & 3)) & 255
+      raw[o + 1] = ((y * 255) / height + (x >>> 8 & 3)) & 255
+      raw[o + 2] = (128 + seed * 11 + (x >>> 16 & 3)) & 255
+    }
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4)
+    len.writeUInt32BE(data.length)
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data])
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(body))
+    return Buffer.concat([len, body, crc])
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 2 // RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw, { level: 3 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+/**
+ * A `pages`-page Word document: every page has a Heading 1 ("Page N"), a dozen
+ * paragraphs and (with `images`) a picture, separated by hard page breaks.
+ * Pictures cycle through `distinctImages` different PNGs.
+ */
+export async function makeLargeDocx({ pages = 300, images = true, distinctImages = 30 } = {}) {
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const zip = new JSZip()
+  zip.file(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+</Types>`,
+  )
+  zip.folder('_rels').file(
+    '.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`,
+  )
+  const word = zip.folder('word')
+  word.file(
+    'styles.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="${W}">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style>
+</w:styles>`,
+  )
+  const count = images ? Math.min(distinctImages, pages) : 0
+  let rels = ''
+  for (let i = 0; i < count; i++) {
+    word.file(`media/image${i + 1}.png`, makeNoisePng(320, 214, i + 1))
+    rels += `<Relationship Id="rIdImg${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i + 1}.png"/>`
+  }
+  word.folder('_rels').file(
+    'document.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`,
+  )
+  const EMU = 9525 // per px
+  const picture = (n) =>
+    `<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0">` +
+    `<wp:extent cx="${384 * EMU}" cy="${256 * EMU}"/><wp:docPr id="${n}" name="Picture ${n}"/>` +
+    `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="image${n}.png"/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip xmlns:r="${R}" r:embed="rIdImg${((n - 1) % count) + 1}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${384 * EMU}" cy="${256 * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+    `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+  const run = (text, props = '') => `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ''}<w:t xml:space="preserve">${text}</w:t></w:r>`
+  let body = ''
+  for (let n = 1; n <= pages; n++) {
+    body += `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run(`Page ${n}`)}</w:p>`
+    for (let k = 1; k <= 4; k++) {
+      // Several runs per paragraph (plain / bold / italic), ~3 lines each.
+      body +=
+        '<w:p>' +
+        run(`Lorem ipsum dolor sit amet, consectetur adipiscing elit ${n}.${k}${k === 3 ? ` marker${n}` : ''}, `) +
+        run('sed do eiusmod tempor ', '<w:b/>') +
+        run('incididunt ut labore et dolore magna aliqua; ') +
+        run('ut enim ad minim veniam, ', '<w:i/>') +
+        run('quis nostrud exercitation ullamco laboris.') +
+        '</w:p>'
+    }
+    if (count) body += picture(n)
+    if (n < pages) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+  }
+  word.file(
+    'document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
+  )
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+}
+
+/**
+ * A `slides`-slide deck: a title and bullets on every slide, a picture on
+ * each, and a native bar chart on every `chartEvery`-th slide.
+ */
+export async function makeLargePptx({ slides = 200, chartEvery = 4, distinctImages = 30 } = {}) {
+  const pptx = new PptxGenJS()
+  pptx.layout = 'LAYOUT_WIDE'
+  const images = []
+  for (let i = 0; i < Math.min(distinctImages, slides); i++) {
+    images.push('image/png;base64,' + makeNoisePng(320, 214, i + 1).toString('base64'))
+  }
+  for (let n = 1; n <= slides; n++) {
+    const s = pptx.addSlide()
+    s.addText(`Slide ${n}`, { x: 0.5, y: 0.3, w: 12, h: 0.8, fontSize: 28, bold: true })
+    s.addText(
+      [
+        { text: `Point one of slide ${n}`, options: { bullet: true, fontSize: 18 } },
+        { text: `Marker marker${n}`, options: { bullet: true, fontSize: 18 } },
+      ],
+      { x: 0.5, y: 1.3, w: 6, h: 2 },
+    )
+    s.addImage({ data: images[(n - 1) % images.length], x: 7, y: 1.3, w: 5.5, h: 3.67 })
+    // A row of small labelled boxes, as on a busy real-world slide.
+    for (let k = 0; k < 10; k++) {
+      s.addText(`Box ${k + 1}`, {
+        x: 0.5 + (k % 5) * 2.4, y: 5.4 + Math.floor(k / 5) * 0.9, w: 2.2, h: 0.7, fontSize: 12,
+        shape: pptx.ShapeType.roundRect, fill: { color: k % 2 ? 'DBEAFE' : 'E0E7FF' }, line: { color: '3B82F6', width: 1 },
+      })
+    }
+    if (chartEvery && n % chartEvery === 0) {
+      s.addChart(
+        pptx.ChartType.bar,
+        [{ name: 'Series', labels: ['Q1', 'Q2', 'Q3', 'Q4'], values: [n, n + 10, n + 20, n + 5] }],
+        { x: 0.5, y: 4.2, w: 6, h: 3, barDir: 'col' },
+      )
+    }
+  }
+  const raw = await pptx.write({ outputType: 'nodebuffer' })
+  return sanitizePptx(raw)
+}

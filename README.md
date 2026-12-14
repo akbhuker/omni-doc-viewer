@@ -92,6 +92,7 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Automatic format detection** — by file extension *and* by magic bytes, so it works even with no filename.
 - **Selectable, searchable PDFs** — a real text layer means copy/paste and screen readers work, and the built-in **find bar** searches every page (even ones not rendered yet) with highlights. Password-protected PDFs, CJK fonts and a self-healing worker setup are handled.
 - **Virtualized rendering** — large PDFs only rasterize the pages near the viewport (with a memory cap), so a 500-page file stays fast and memory-light. Page sizes are read lazily, so first paint doesn't wait for every page.
+- **Large Word and PowerPoint files** — the Word and PowerPoint engines build every page up front, so the browser is told to skip layout and paint of pages and slides that are far from the viewport (`content-visibility`); search, `getText()`, thumbnails, the outline and printing still cover every page ([details](#large-word-and-powerpoint-files)).
 - **Crisp zoom & rotation** — zooming re-rasterizes PDF pages at the new scale after a short debounce (instant CSS zoom first, then sharp pixels); rotation is native for PDFs.
 - **Large tables stay smooth** — CSV files and spreadsheets are rendered as virtualized tables (only the visible rows exist in the DOM), with search over the whole data set, merged cells, column widths, number formats, and a configurable row cap.
 - **Clickable links** — URLs open in a new tab, internal links jump to the target page.
@@ -943,6 +944,23 @@ const type = detect({ bytes, filename, mime })
 (The older `normalizeSource(source, signal)` form still works.)
 
 ---
+
+## Large Word and PowerPoint files
+
+PDF, TIFF, tables and spreadsheets are virtualized: only what is near the viewport exists. The Word (`docx-preview`) and PowerPoint (`pptx-preview`) engines cannot do that: each parses the whole file and builds the DOM of **every** page or slide in one go. What the viewer does about it:
+
+- **Far pages and slides are not laid out or painted.** Every Word page and every slide is `content-visibility: auto`, so the browser skips the layout and paint of the ones that are off screen and does that work only as they come near. A page keeps its exact box while skipped (a Word page is given its own `contain-intrinsic-size`, computed from the paper size and margins in the file; a slide has a fixed size already), so the scrollbar, fit-width, fit-page, zoom and page numbers behave exactly as before. The skipped content is still in the DOM, so find (also on a far page: selecting a match scrolls it into view), `getText()`, the outline, selection events, thumbnails (a thumbnail of a far page shows its real content) and the watermark are unaffected, and printing lifts the skipping so **every** page is printed.
+- **PowerPoint is parsed once.** The media patch (EMF/WMF to PNG, missing images) needs the engine's classes before the real parse; it now gets them without loading the whole deck a second time, and the pass that repairs picture placeholders reads each layout once instead of once per slide.
+
+Measured with generated files in headless Chrome (a 300-page Word file with a picture on every page, and a 200-slide deck with a picture on every slide and a chart on every fourth, ~30 MB): the layout work done while opening the Word file fell from 110-420 ms to under 10 ms and style recalculation from 35-55 ms to 3-19 ms; the Word outline is built in ~25 ms instead of ~410 ms (it used to force the layout of every page); for the deck, layout while opening and the charts drawing fell from ~170 ms to ~50 ms and style recalculation by about two thirds; the pass that repairs picture placeholders went from ~630 ms to ~60 ms, and the deck is parsed by the engine once instead of twice (about 0.2 s). Together that is roughly a 30% shorter open for the Word file and 0.5-0.8 s for the deck on an otherwise idle machine. The engines' own JavaScript (parsing the XML, creating the nodes, encoding images) and reading a big zip are not affected and still make up most of the open time. Memory was not clearly different (the images are not decoded while their page is skipped, but they were not decoded off screen before either).
+
+What stays up to you:
+
+- **Word pages come from page breaks.** By default `docx-preview` ignores the page breaks Word recorded (`ignoreLastRenderedPageBreak: true`), so a document without explicit page or section breaks is *one* very long page, which cannot be skipped in parts. For files saved by Word, `docx={{ ignoreLastRenderedPageBreak: false }}` splits the document at Word's own pages, so each page can be skipped and paged mode shows real pages.
+- **A page whose size the file does not give is not skipped** (for example with `docx={{ ignoreHeight: true }}`), because a guessed size would make the scrollbar jump.
+- **A Word page taller than its paper** (content that overflows the fixed page height) is laid out at its true height once it has been on screen; until then it is counted at its paper height.
+- `content-visibility` also clips what a page paints outside its own box (for example a floating picture hanging off the edge of the paper).
+- A browser without `content-visibility` renders every page as before; nothing else changes.
 
 ## Spreadsheets
 

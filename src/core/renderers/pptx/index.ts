@@ -14,6 +14,7 @@ import {
 } from '../../office-sanitize'
 import { extractSlideTitles } from './titles'
 import { cleanTitle, createDomOutline, type OutlineEntry } from '../../outline'
+import { ensureStyles } from '../../styles'
 
 /**
  * PPTX rendering uses `pptx-preview` (pure front-end). Fidelity is good for
@@ -43,6 +44,16 @@ import { cleanTitle, createDomOutline, type OutlineEntry } from '../../outline'
  *     couldn't convert, or a missing source) so the slide stays clean instead
  *     of showing a torn-image icon.
  */
+
+/**
+ * Slides are fixed-size boxes (the engine sets their width and height), so
+ * `content-visibility:auto` lets the browser skip the layout and paint of the
+ * ones far from the viewport without changing a single box: no intrinsic size
+ * is needed. The slide stays in the DOM (search, text, thumbnails, print).
+ */
+const PPTX_CSS = `
+.odv-pptx .pptx-preview-slide-wrapper{content-visibility:auto}
+`
 
 const MEDIA_MIME: Record<string, string> = {
   png: 'image/png',
@@ -243,10 +254,13 @@ async function patchPlaceholderPictures(zip: any): Promise<boolean> {
   )
   const serializer = new XMLSerializer()
   let changedAny = false
+  // Decks reuse a handful of layouts across all their slides: read each once.
+  const geomByLayout = new Map<string, Record<string, Geom>[]>()
 
   for (const slidePath of slidePaths) {
     const slideXml = await zipText(zip, slidePath)
-    if (!slideXml || slideXml.indexOf('<p:pic') === -1) continue
+    // Only a picture that is a placeholder can inherit geometry.
+    if (!slideXml || slideXml.indexOf('<p:pic') === -1 || slideXml.indexOf('<p:ph') === -1) continue
 
     const dir = slidePath.slice(0, slidePath.lastIndexOf('/') + 1)
     const relsPath = dir + '_rels/' + slidePath.slice(dir.length) + '.rels'
@@ -262,24 +276,28 @@ async function patchPlaceholderPictures(zip: any): Promise<boolean> {
     if (!layoutTarget) continue
     const layoutPath = resolveRel(dir, layoutTarget)
 
-    const geomMaps: Record<string, Geom>[] = []
-    const layoutXml = await zipText(zip, layoutPath)
-    if (layoutXml) geomMaps.push(placeholderGeom(layoutXml))
+    let geomMaps = geomByLayout.get(layoutPath)
+    if (!geomMaps) {
+      geomMaps = []
+      const layoutXml = await zipText(zip, layoutPath)
+      if (layoutXml) geomMaps.push(placeholderGeom(layoutXml))
 
-    const layoutDir = layoutPath.slice(0, layoutPath.lastIndexOf('/') + 1)
-    const layoutRels = await zipText(
-      zip,
-      layoutDir + '_rels/' + layoutPath.slice(layoutDir.length) + '.rels',
-    )
-    if (layoutRels) {
-      const lr = new DOMParser().parseFromString(layoutRels, XML)
-      const masterTarget = Array.from(lr.getElementsByTagName('Relationship'))
-        .find((r) => (r.getAttribute('Type') ?? '').endsWith('/slideMaster'))
-        ?.getAttribute('Target')
-      if (masterTarget) {
-        const masterXml = await zipText(zip, resolveRel(layoutDir, masterTarget))
-        if (masterXml) geomMaps.push(placeholderGeom(masterXml))
+      const layoutDir = layoutPath.slice(0, layoutPath.lastIndexOf('/') + 1)
+      const layoutRels = await zipText(
+        zip,
+        layoutDir + '_rels/' + layoutPath.slice(layoutDir.length) + '.rels',
+      )
+      if (layoutRels) {
+        const lr = new DOMParser().parseFromString(layoutRels, XML)
+        const masterTarget = Array.from(lr.getElementsByTagName('Relationship'))
+          .find((r) => (r.getAttribute('Type') ?? '').endsWith('/slideMaster'))
+          ?.getAttribute('Target')
+        if (masterTarget) {
+          const masterXml = await zipText(zip, resolveRel(layoutDir, masterTarget))
+          if (masterXml) geomMaps.push(placeholderGeom(masterXml))
+        }
       }
+      geomByLayout.set(layoutPath, geomMaps)
     }
 
     if (geomMaps.length === 0) continue
@@ -334,6 +352,7 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   await assertArchiveSafe(bytes, 'pptx', options.limits, { signal })
   const { init }: any = await import('pptx-preview')
 
+  ensureStyles('odv-pptx-styles', PPTX_CSS)
   const host = document.createElement('div')
   host.className = 'odv-pptx'
   host.style.width = '100%'
@@ -361,36 +380,31 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   )
 
   // Patch the engine's getMedia so images it would otherwise miss still
-  // resolve (and metafiles serve our converted PNG). We grab the prototype
-  // from a cheap pre-load (parse only, no render) and restore it after.
+  // resolve (and metafiles serve our converted PNG), and restore it after the
+  // render. The patch goes on the engine's deck class; see `engineDeckProto`.
   let restoreGetMedia: (() => void) | undefined
   if (Object.keys(mediaMap).length > 0) {
-    try {
-      const pptx = await previewer.load(arrayBuffer.slice(0))
-      const proto = Object.getPrototypeOf(pptx)
-      const orig = proto.getMedia
-      if (typeof orig === 'function' && !proto.__odvPatched) {
-        proto.getMedia = function patchedGetMedia(this: any, key: string) {
-          if (key == null) return orig.call(this, key)
-          const base = key.split('/').pop() as string
-          const lower = key.toLowerCase()
-          // For metafiles, prefer OUR converted PNG over the engine's raw
-          // (undecodable) EMF/WMF data URL.
-          if (lower.endsWith('.emf') || lower.endsWith('.wmf')) {
-            return mediaMap[key] ?? mediaMap[base] ?? orig.call(this, key)
-          }
-          const direct = orig.call(this, key)
-          if (direct) return direct
-          return mediaMap[key] ?? mediaMap[base] ?? direct
+    const proto = await engineDeckProto(previewer, arrayBuffer)
+    const orig = proto?.getMedia
+    if (proto && typeof orig === 'function' && !proto.__odvPatched) {
+      proto.getMedia = function patchedGetMedia(this: any, key: string) {
+        if (key == null) return orig.call(this, key)
+        const base = key.split('/').pop() as string
+        const lower = key.toLowerCase()
+        // For metafiles, prefer OUR converted PNG over the engine's raw
+        // (undecodable) EMF/WMF data URL.
+        if (lower.endsWith('.emf') || lower.endsWith('.wmf')) {
+          return mediaMap[key] ?? mediaMap[base] ?? orig.call(this, key)
         }
-        proto.__odvPatched = true
-        restoreGetMedia = () => {
-          proto.getMedia = orig
-          delete proto.__odvPatched
-        }
+        const direct = orig.call(this, key)
+        if (direct) return direct
+        return mediaMap[key] ?? mediaMap[base] ?? direct
       }
-    } catch {
-      /* Pre-load failed — fall back to the engine's own media handling. */
+      proto.__odvPatched = true
+      restoreGetMedia = () => {
+        proto.getMedia = orig
+        delete proto.__odvPatched
+      }
     }
   }
 
@@ -492,6 +506,32 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
       for (const url of objectUrls) URL.revokeObjectURL(url)
       container.replaceChildren()
     },
+  }
+}
+
+/**
+ * The engine's deck class prototype (where `getMedia` lives), without parsing
+ * the deck: `load()` creates the deck object before it reads anything, so
+ * loading a stub that cannot be a deck hands us the instance (and the
+ * rejection is ignored). If that ever stops working, fall back to loading the
+ * real deck once just to get the instance (a full extra parse).
+ */
+async function engineDeckProto(previewer: any, deck: ArrayBuffer): Promise<any | undefined> {
+  const protoOf = (): any => {
+    const pptx = previewer.pptx
+    return pptx ? Object.getPrototypeOf(pptx) : undefined
+  }
+  try {
+    await previewer.load(new ArrayBuffer(0))
+  } catch {
+    /* expected: an empty buffer is not a deck */
+  }
+  const stub = protoOf()
+  if (stub) return stub
+  try {
+    return Object.getPrototypeOf(await previewer.load(deck.slice(0)))
+  } catch {
+    return undefined
   }
 }
 

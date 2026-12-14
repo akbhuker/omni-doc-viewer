@@ -20,13 +20,21 @@ const DOCX_CLASS = 'odv-docx-content'
 /**
  * docx-preview ships a grey, padded wrapper meant for standalone use; inside
  * our stage it shows as a grey band and its pages lack our page styling.
+ *
+ * `content-visibility:auto` makes the browser skip layout and paint of pages
+ * that are far from the viewport (a 300-page document costs about as much to
+ * lay out as the few pages in view). The page stays in the DOM, so search,
+ * text extraction, selection, thumbnails and print are unaffected; the fixed
+ * `contain-intrinsic-size` (Letter, then each page's own size, see
+ * {@link sizePages}) keeps its box, and thus the scrollbar, at the right size.
  */
 const DOCX_CSS = `
 .odv-docx .odv-docx-content-wrapper,.odv-docx .docx-wrapper{background:transparent!important;padding:0!important;
   display:flex;flex-flow:column;align-items:center;align-items:safe center;gap:14px}
 .odv-docx .odv-docx-content-wrapper>section,.odv-docx .docx-wrapper>section{margin-bottom:0!important;
   background:var(--odv-page-bg,#fff)!important;box-shadow:var(--odv-page-shadow,0 1px 4px rgba(0,0,0,.18))!important;
-  flex:0 0 auto;max-width:var(--odv-page-max-width,100%);box-sizing:border-box}
+  flex:0 0 auto;max-width:var(--odv-page-max-width,100%);box-sizing:border-box;
+  content-visibility:auto;contain-intrinsic-size:auto 816px auto 1056px}
 `
 
 /** Tags the engine must never get to create: they load or run whatever the document names. */
@@ -84,6 +92,35 @@ function inlineAltChunks(
     counts.elements += purify.removed.length
     chunk.appendChild(fragment)
     sanitizeOfficeDom(chunk, opts, counts)
+  }
+}
+
+const PX_PER_UNIT: Record<string, number> = { '': 1, px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 }
+
+/** An inline CSS length in px (docx-preview writes pt); 0 when absent or not an absolute length. */
+function cssPx(value: string): number {
+  const m = /^\s*([\d.]+)\s*([a-z]*)\s*$/i.exec(value)
+  return m ? parseFloat(m[1]!) * (PX_PER_UNIT[m[2]!.toLowerCase()] ?? 0) : 0
+}
+
+/**
+ * Tell the browser how big each page is while its content is skipped.
+ * docx-preview gives a page `width` and `min-height` (the paper size) and
+ * padding (the margins); the page box is border-box, so its content height is
+ * `min-height` minus the vertical padding. A page whose size is unknown (e.g.
+ * `ignoreHeight`) is never skipped: a guess would make the scrollbar jump.
+ */
+function sizePages(pages: HTMLElement[]): void {
+  for (const page of pages) {
+    const { width, minHeight, paddingTop, paddingBottom } = page.style
+    const w = cssPx(width)
+    const h = cssPx(minHeight)
+    if (!w || !h) {
+      page.style.setProperty('content-visibility', 'visible')
+      continue
+    }
+    const content = Math.max(h - cssPx(paddingTop) - cssPx(paddingBottom), 0)
+    page.style.setProperty('contain-intrinsic-size', `auto ${+w.toFixed(2)}px auto ${+content.toFixed(2)}px`)
   }
 }
 
@@ -150,6 +187,7 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     wrapper.querySelectorAll<HTMLElement>('section'),
   )
   const pages = sections.length > 0 ? sections : [wrapper]
+  sizePages(sections)
 
   const outline = await createDocxOutline(bytes, wrapper, pages, DOCX_CLASS)
 
