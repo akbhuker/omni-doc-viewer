@@ -63,13 +63,16 @@ describe('getPrintHtml: xlsx', () => {
       { name: 'Two', rows: [['second']] },
     ])
     const result = await renderDocument({ container: mount(), source: bytes, type: 'xlsx' })
+    await result.preparePrint!() // a big sheet's rows stream in behind the first screen
     let doc = parse(result.getPrintHtml!())
     expect(Array.from(doc.querySelectorAll('thead th')).map((t) => t.textContent)).toEqual(['A', 'C'])
     expect(doc.querySelectorAll('tbody tr')).toHaveLength(2999)
+    expect(doc.querySelector('tbody tr:last-child')!.textContent).toBe('a2999c2999') // from the last chunk
     expect(Array.from(doc.querySelector('tbody tr')!.children).map((c) => c.textContent)).toEqual(['Title', 'z'])
     expect(doc.body.textContent).not.toContain('hid')
     expect(doc.body.textContent).not.toContain('a1c1')
-    result.goToPage!(2)
+    await result.goToPage!(2)
+    await result.preparePrint!()
     doc = parse(result.getPrintHtml!())
     expect(doc.querySelector('tbody')!.textContent).toBe('second')
     result.destroy()

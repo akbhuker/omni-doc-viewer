@@ -165,6 +165,14 @@ export interface XlsxTuning {
   showHiddenCells?: boolean
   /** Rows parsed per sheet (the rest are counted and reported). Default 200 000. */
   maxRows?: number
+  /**
+   * Read the workbook in a Web Worker, so a big file never freezes the page. Default `true`. When no worker can
+   * start (blocked by a CSP, a bundler that does not emit it, `file://`), the workbook is read on the page and an
+   * `xlsx/worker-fallback` warning says why. `false` always reads on the page.
+   */
+  worker?: boolean
+  /** URL of the spreadsheet worker script, for bundlers that cannot resolve the bundled one (`omni-doc-viewer/dist/xlsx.worker.standalone.js`, hosted by you). */
+  workerSrc?: string
 }
 
 /** CSV / TSV options. */
@@ -382,13 +390,18 @@ export interface RenderResult {
   /** Native rotation, in degrees clockwise. */
   rotate?(rotation: 0 | 90 | 180 | 270): Promise<void> | void
   /** Format-specific page switch (e.g. activate a spreadsheet tab). */
-  goToPage?(page: number): void
+  goToPage?(page: number): void | Promise<void>
   /**
    * Complete printable HTML, for renderers whose live DOM is only a window
    * onto the data (virtualized tables). Must be escaped/safe markup. When
    * absent, the rendered DOM is printed.
    */
   getPrintHtml?(): string
+  /**
+   * Resolves once {@link RenderResult.getPrintHtml} has all it needs. For renderers whose data
+   * arrives in the background (a big spreadsheet); the viewer awaits it before printing.
+   */
+  preparePrint?(): Promise<void>
   /**
    * Plain text of one page (1-based) or, without `page`, of the whole document
    * (pages joined by a blank line). Works for pages that are not rendered

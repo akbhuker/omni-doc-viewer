@@ -75,6 +75,7 @@ describe('xlsx: hyperlinks', () => {
     expect(link.hasAttribute('href')).toBe(false)
     expect(link.getAttribute('role')).toBe('link')
     link.click()
+    await vi.waitFor(() => expect(container.querySelector('.odv-table td.odv-active')?.textContent).toBe('target'), { timeout: 15_000 }) // the sheet and its position come from the engine
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Data')
     expect(onNavigate).toHaveBeenCalledWith(2)
     const sel = container.querySelector('.odv-table td.odv-active')!
@@ -83,9 +84,10 @@ describe('xlsx: hyperlinks', () => {
 
     // Back to the index and follow the quoted sheet name form.
     ;(container.querySelectorAll('[role="tab"]')[0] as HTMLElement).click()
+    await vi.waitFor(() => expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Index'), { timeout: 15_000 })
     cell(container, 0, 5).querySelector<HTMLAnchorElement>('a')!.click()
+    await vi.waitFor(() => expect(container.querySelector('.odv-table td.odv-active')?.textContent).toBe('y'), { timeout: 15_000 })
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Other Sheet')
-    expect(container.querySelector('.odv-table td.odv-active')?.textContent).toBe('y')
     result.destroy()
   })
 

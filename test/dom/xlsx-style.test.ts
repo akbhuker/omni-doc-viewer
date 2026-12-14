@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import * as XLSX from '@e965/xlsx'
 import { renderDocument } from '../../src/core/render'
 import { createFillResolver, readableTextColor } from '../../src/core/renderers/xlsx/style'
@@ -128,7 +128,8 @@ describe('xlsx: cell formatting', () => {
       await new Promise((r) => requestAnimationFrame(() => r(null)))
     }
     const scrolled = performance.now() - t1
-    expect(container.querySelector<HTMLElement>('tbody tr[data-row] td[data-col="0"]')!.style.backgroundColor).not.toBe('') // styled
+    // Rows far down arrive from the engine a moment after the scroll jumped there (blank until then).
+    await vi.waitFor(() => expect(container.querySelector<HTMLElement>('tbody tr[data-row] td[data-col="0"]')!.style.backgroundColor).not.toBe(''), { timeout: 15_000 }) // styled
     console.log(`[perf] open 100k styled rows: ${opened.toFixed(0)} ms; 30 window renders: ${scrolled.toFixed(0)} ms`)
     expect(scrolled).toBeLessThan(3000)
     result.destroy()

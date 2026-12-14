@@ -89,7 +89,7 @@ describe('xlsx: hidden rows and columns', () => {
       { name: 'Two', rows: [['x']] },
     ])
     const result = await renderDocument({ container, source: bytes, type: 'xlsx', onWarning: warn })
-    result.goToPage!(2)
+    await result.goToPage!(2)
     result.goToPage!(1)
     expect(warn.mock.calls.filter((c) => c[0].code === 'xlsx/hidden-cells')).toHaveLength(1)
     result.destroy()
@@ -193,7 +193,7 @@ describe('xlsx: tabs and viewer state', () => {
     const onNavigate = vi.fn()
     const result = await renderDocument({ container, source: bytes, type: 'xlsx', onNavigate })
     container.querySelectorAll<HTMLElement>('[role="tab"]')[1]!.click()
-    expect(onNavigate).toHaveBeenCalledWith(2)
+    await vi.waitFor(() => expect(onNavigate).toHaveBeenCalledWith(2), { timeout: 10_000 }) // the sheet's rows are fetched first
     expect(container.querySelector('tbody')?.textContent).toBe('banana')
     result.destroy()
   })
@@ -210,7 +210,7 @@ describe('xlsx: tabs and viewer state', () => {
   it('reports the active sheet as the search page', async () => {
     const container = mount()
     const result = await renderDocument({ container, source: bytes, type: 'xlsx' })
-    result.goToPage!(2)
+    await result.goToPage!(2)
     const r = await result.search!.search('banana')
     expect(r.matches.map((m) => m.page)).toEqual([2])
     expect((await result.search!.select(0)).page).toBe(2)

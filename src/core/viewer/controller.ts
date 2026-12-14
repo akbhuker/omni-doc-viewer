@@ -710,21 +710,32 @@ export function createViewer(options: ViewerOptions): ViewerController {
     goToOutlineItem,
 
     print() {
-      printDocument({
-        bytes: result?.bytes,
-        source: lastSource,
-        filename: result?.filename,
-        type: state().type,
-        host,
-        pages,
-        printHtml: result?.getPrintHtml?.(),
-        watermark: watermark.resolved(),
-        renderPageImage: result?.renderPageImage && ((n, o) => result!.renderPageImage!(n, o)),
-        pageCount: state().pageCount,
-        baseScale: baseScale(),
-        signal: abort?.signal,
-        onWarning: options.onWarning,
-      })
+      const run = (): void =>
+        printDocument({
+          bytes: result?.bytes,
+          source: lastSource,
+          filename: result?.filename,
+          type: state().type,
+          host,
+          pages,
+          printHtml: result?.getPrintHtml?.(),
+          watermark: watermark.resolved(),
+          renderPageImage: result?.renderPageImage && ((n, o) => result!.renderPageImage!(n, o)),
+          pageCount: state().pageCount,
+          baseScale: baseScale(),
+          signal: abort?.signal,
+          onWarning: options.onWarning,
+        })
+      // Most renderers know their print markup at once; one with data still on its way (a big sheet) says when it is complete.
+      const printing = result
+      if (printing?.preparePrint) {
+        void printing.preparePrint().then(
+          () => {
+            if (result === printing) run()
+          },
+          () => undefined,
+        )
+      } else run()
     },
     download(filename) {
       downloadDocument({

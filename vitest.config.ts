@@ -5,6 +5,7 @@ import { playwright } from '@vitest/browser-playwright'
  * Three test projects:
  *  - unit:    pure functions, Node environment (detection, parsers, indexes)
  *  - dom:     renderers / viewer controller / React components in happy-dom
+ *  - dom-worker: the spreadsheet-related dom tests again, with a Worker stand-in (messages instead of direct calls)
  *  - browser: real engines (pdf.js, docx-preview, SheetJS, pptx-preview) in
  *             headless Chromium, Firefox and WebKit (Safari's engine). Run with
  *             `pnpm test:browser` after `pnpm exec playwright install chromium firefox webkit`
@@ -30,6 +31,23 @@ export default defineConfig({
           environment: 'happy-dom',
           include: ['test/dom/**/*.test.{ts,tsx}'],
           setupFiles: ['test/setup.dom.ts'],
+        },
+      },
+      {
+        // The spreadsheet-related dom tests again, with a Worker stand-in so the engine is reached over messages.
+        test: {
+          name: 'dom-worker',
+          environment: 'happy-dom',
+          include: [
+            'test/dom/xlsx*.test.ts',
+            'test/dom/print.test.ts',
+            'test/dom/gettext.test.ts',
+            'test/dom/render.test.ts',
+            'test/dom/messages.test.ts',
+            'test/dom/archive-bomb.test.ts',
+            'test/dom/controller.test.ts',
+          ],
+          setupFiles: ['test/setup.dom.ts', 'test/setup.xlsx-worker.ts'],
         },
       },
       {
