@@ -2,6 +2,7 @@ import { type Renderer, type SearchProvider } from '../types'
 import { decodeText } from './text'
 import { ensureStyles } from '../styles'
 import { createDomSearchProvider } from '../search/dom'
+import { installChunkCopy } from './chunk-copy'
 import { TOKEN_CSS, canHighlight, highlightHtml, languageFor, walkHighlighted, DEFAULT_MAX_HIGHLIGHT } from './code-highlight'
 
 /** Lines per chunk. Each chunk is one box with `content-visibility:auto`. */
@@ -246,6 +247,7 @@ export const render: Renderer = async ({ container, bytes, type: docType, filena
   body.appendChild(frag)
   pre.appendChild(body)
   container.appendChild(pre)
+  const stopCopy = installChunkCopy(pre, '.odv-code-text')
 
   return {
     type,
@@ -254,6 +256,7 @@ export const render: Renderer = async ({ container, bytes, type: docType, filena
     // From the data, not the DOM: the lines are what is displayed, without the line numbers.
     getText: async (page) => (page === undefined || page === 1 ? lines.join('\n') : ''),
     destroy() {
+      stopCopy()
       container.replaceChildren()
     },
   }

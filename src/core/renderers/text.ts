@@ -2,6 +2,7 @@ import { type Renderer, type SearchProvider } from '../types'
 import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from '../encoding'
 import { ensureStyles } from '../styles'
+import { installChunkCopy } from './chunk-copy'
 
 export { decodeText }
 
@@ -102,6 +103,7 @@ export const render: Renderer = async ({ container, bytes }) => {
   }
   root.appendChild(frag)
   container.appendChild(root)
+  const stopCopy = installChunkCopy(root, '.odv-text-chunk')
 
   return {
     type: 'text',
@@ -110,6 +112,7 @@ export const render: Renderer = async ({ container, bytes }) => {
     // The decoded source (CRLF normalized), not the DOM.
     getText: async (page) => (page === undefined || page === 1 ? source : ''),
     destroy() {
+      stopCopy()
       container.replaceChildren()
     },
   }

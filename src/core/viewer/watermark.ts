@@ -132,6 +132,7 @@ export function createWatermarkLayer(wm: ResolvedWatermark, scale = 1): HTMLElem
   el.style.inset = '0'
   el.style.pointerEvents = 'none'
   el.style.userSelect = 'none'
+  el.style.setProperty('-webkit-user-select', 'none') // Safari has only the prefixed property
   paint(el, wm, scale)
   return el
 }

@@ -17,8 +17,22 @@ export interface Highlighter {
   clear(): void
 }
 
+/**
+ * `Highlight.add` is quadratic in the set size in WebKit (20 000 ranges took 0.6 s, 150 000 would take
+ * about 15 s), while `new Highlight(...ranges)` is fast there. Spreading 100 000+ arguments overflows the
+ * call stack elsewhere, so ranges are painted in slices of this many, each in its own registry entry
+ * (`odv-search`, `odv-search-more-1`, ...). The extra entries get the same colour from HIGHLIGHT_CSS.
+ */
+const SLICE = 20_000
+/** Extra registry entries: together with the first one, about a million painted matches. */
+const MORE_SLICES = 49
+/** Per registry name: how many `-more-N` entries are currently set. */
+const slicesUsed = new Map<string, number>()
+const moreName = (name: string, k: number): string => `${name}-more-${k}`
+
 export const HIGHLIGHT_CSS = `
 ::highlight(odv-search){background:var(--odv-highlight,rgba(255,213,0,.45))}
+${Array.from({ length: MORE_SLICES }, (_, k) => `::highlight(${moreName('odv-search', k + 1)})`).join(',')}{background:var(--odv-highlight,rgba(255,213,0,.45))}
 ::highlight(odv-search-active){background:var(--odv-highlight-active,rgba(255,120,0,.65))}
 mark.odv-hl{background:var(--odv-highlight,rgba(255,213,0,.45));color:inherit;padding:0;border-radius:2px}
 mark.odv-hl-active{background:var(--odv-highlight-active,rgba(255,120,0,.65))}
@@ -42,26 +56,27 @@ export function createHighlighter(name = 'odv-search'): Highlighter {
   if (supportsCssHighlights()) {
     const registry = (CSS as any).highlights
     const HighlightCtor = (globalThis as any).Highlight
+    // Shared by every highlighter of the same name: they replace one another's entries, as before slicing.
+    const drop = (): void => {
+      registry.delete(name)
+      for (let k = 1; k <= (slicesUsed.get(name) ?? 0); k++) registry.delete(moreName(name, k))
+      slicesUsed.delete(name)
+      registry.delete(`${name}-active`)
+    }
     return {
       mode: 'css-highlight',
       set(targets) {
-        registry.delete(name)
-        registry.delete(`${name}-active`)
+        drop()
         const all = targets.map((t) => t.range)
         const active = targets.filter((t) => t.active).map((t) => t.range)
-        // Not `new Highlight(...ranges)`: spreading 100k+ ranges overflows the call stack.
-        const make = (ranges: Range[]): unknown => {
-          const h = new HighlightCtor()
-          for (const r of ranges) h.add(r)
-          return h
+        // Slices, never one spread of everything (stack overflow) nor `add` in a loop (quadratic in WebKit).
+        for (let k = 0; k <= MORE_SLICES && k * SLICE < all.length; k++) {
+          registry.set(k === 0 ? name : moreName(name, k), new HighlightCtor(...all.slice(k * SLICE, (k + 1) * SLICE)))
+          if (k > 0) slicesUsed.set(name, k)
         }
-        if (all.length) registry.set(name, make(all))
-        if (active.length) registry.set(`${name}-active`, make(active))
+        if (active.length) registry.set(`${name}-active`, new HighlightCtor(...active))
       },
-      clear() {
-        registry.delete(name)
-        registry.delete(`${name}-active`)
-      },
+      clear: drop,
     }
   }
 

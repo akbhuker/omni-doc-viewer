@@ -1,5 +1,6 @@
 /** Real-browser checks for the chunked plain-text view: open time, copy, search scroll, print. */
 import { describe, it, expect, afterEach } from 'vitest'
+import { copiedText } from '../helpers/copy'
 import { createViewer, renderDocument, type ViewerController, type RenderResult } from '../../src/core'
 
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
@@ -64,7 +65,8 @@ describe('text view: large files', () => {
     expect(long.getBoundingClientRect().height).toBeGreaterThan(21 * 20)
     const sel = getSelection()!
     sel.selectAllChildren(host)
-    expect(sel.toString()).toBe(src)
+    // Firefox leaves chunks the browser is skipping out of Selection.toString(); the copy handler restores them.
+    expect(copiedText()).toBe(src)
   })
 
   it('brings a far search match into the viewport (and on a wrapped line)', async () => {

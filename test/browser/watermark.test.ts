@@ -5,7 +5,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { createViewer } from '../../src/core'
 import type { ViewerController } from '../../src/core'
-import { resolveWatermark, watermarkTile } from '../../src/core/viewer/watermark'
+import { createWatermarkLayer, resolveWatermark, watermarkTile } from '../../src/core/viewer/watermark'
 import sampleUrl from '../../demo/public/samples/sample.pdf?url'
 import manyUrl from '../fixtures/generated/many-pages.pdf?url'
 import docxUrl from '../../demo/public/samples/sample.docx?url'
@@ -90,7 +90,27 @@ const tileImage = async (layer: HTMLElement): Promise<HTMLImageElement> => {
   return img
 }
 
+/** Computed `user-select`; Safari has only the prefixed property. */
+const userSelectOf = (el: Element): string | undefined => {
+  const cs = getComputedStyle(el) as CSSStyleDeclaration & { webkitUserSelect?: string }
+  return cs.userSelect ?? cs.webkitUserSelect
+}
+
 describe('watermark: paints and stays inert', () => {
+  it('is inert on its own, where the stylesheet does not reach (a shadow root), in every engine', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const shadow = host.attachShadow({ mode: 'open' })
+    const layer = createWatermarkLayer(resolveWatermark('DRAFT')!)
+    shadow.appendChild(layer)
+    try {
+      expect(getComputedStyle(layer).pointerEvents).toBe('none')
+      expect(userSelectOf(layer)).toBe('none') // Safari only honours the -webkit- prefixed inline property
+    } finally {
+      host.remove()
+    }
+  })
+
   it('pdf: one overlay per page, the size of the page, with real ink, that cannot be hit, selected or found', async () => {
     const { v, host } = await open(sampleUrl)
     await until(() => host.querySelectorAll('.textLayer span').length > 0, 'text layer')
@@ -100,7 +120,7 @@ describe('watermark: paints and stays inert', () => {
     expect(sameBox(layer!, page)).toBe(true)
     expect(layer!.getAttribute('aria-hidden')).toBe('true')
     expect(getComputedStyle(layer!).pointerEvents).toBe('none')
-    expect(getComputedStyle(layer!).userSelect).toBe('none')
+    expect(userSelectOf(layer!)).toBe('none')
     expect(await hasInk(await tileImage(layer!))).toBe(true)
 
     // Never the target of a click, even right on top of it.
@@ -230,6 +250,15 @@ describe('watermark: follows the page through zoom, rotation, modes and virtuali
     expect(host.querySelectorAll('[data-odv-watermark]')).toHaveLength(200) // yet already overlaid
     expect(layersIn(pages[150]!)).toHaveLength(1)
 
+    // The renderer measures every page's real size in the background and re-lays the list out as it goes. A
+    // smooth jump made while that is still happening can end a few pages off its target (seen in WebKit on a
+    // heavily loaded machine), and the target's raster is then discarded again. So jump once sizes are final.
+    let height = -1
+    let stableSince = performance.now()
+    await until(() => {
+      if (stage.scrollHeight !== height) [height, stableSince] = [stage.scrollHeight, performance.now()]
+      return performance.now() - stableSince > 1500
+    }, 'page sizes to settle', 40_000)
     v.goToPage(151)
     await until(() => pages[150]!.querySelector('canvas') !== null, 'far page raster')
     await sleep(300)
@@ -245,7 +274,7 @@ describe('watermark: follows the page through zoom, rotation, modes and virtuali
     await sleep(200)
     expect(layersIn(pages[0]!)).toHaveLength(1)
     expect(host.querySelectorAll('[data-odv-watermark]')).toHaveLength(200)
-  }, 60_000)
+  }, 90_000)
 })
 
 /** Run `trigger`, and capture what the print frame looks like when its print() is called. */

@@ -27,7 +27,7 @@ const THUMBS_CSS = `
 .odv-thumb[aria-current="page"] .odv-thumb-frame{box-shadow:0 0 0 2px var(--odv-accent,#3b82f6)}
 .odv-thumb-frame{position:relative;margin:0 auto;overflow:hidden;background:var(--odv-page-bg,#fff);
   box-shadow:var(--odv-page-shadow,0 1px 3px rgba(0,0,0,.18));border-radius:2px}
-.odv-thumb-content{pointer-events:none;user-select:none}
+.odv-thumb-content{pointer-events:none;user-select:none;-webkit-user-select:none}
 .odv-thumb-content canvas,.odv-thumb-content img{display:block;width:100%;height:auto}
 .odv-thumb-label{display:block;margin-top:5px}
 `

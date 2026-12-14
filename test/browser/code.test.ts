@@ -4,7 +4,8 @@
  * chunks, zoom and print.
  */
 import { describe, it, expect, afterEach } from 'vitest'
-import { cdp } from 'vitest/browser'
+import { commands } from 'vitest/browser'
+import { copiedText } from '../helpers/copy'
 import { createViewer, renderDocument, type ViewerController, type RenderResult } from '../../src/core'
 import { getInjectedCss } from '../../src/core/styles'
 import { DEFAULT_MAX_HIGHLIGHT } from '../../src/core/renderers/code-highlight'
@@ -138,7 +139,8 @@ describe('code view: selection and copy', () => {
       expect(!!pre.querySelector('.odv-tk-keyword'), JSON.stringify(warnings)).toBe(name === 'highlighted')
       const sel = getSelection()!
       sel.selectAllChildren(pre)
-      expect(sel.toString()).toBe(src)
+      // Firefox leaves chunks the browser is skipping out of Selection.toString(); the copy handler restores them.
+      expect(copiedText()).toBe(src)
 
       // A selection that starts mid-line in chunk 1 and ends mid-line in chunk 2.
       const codes = [...pre.querySelectorAll('.odv-code-text')]
@@ -149,7 +151,7 @@ describe('code view: selection and copy', () => {
       sel.removeAllRanges()
       sel.addRange(r)
       const upTo251 = src.split('\n').slice(0, 250).join('\n').length + 1 + 5
-      expect(sel.toString()).toBe(src.slice(3, upTo251))
+      expect(copiedText()).toBe(src.slice(3, upTo251))
     })
   }
 })
@@ -266,8 +268,7 @@ describe('code view: print', () => {
     d.open()
     d.write(`<!doctype html><html><head><style>${css}</style></head><body><div class="odv-print">${host.innerHTML}</div></body></html>`)
     d.close()
-    const session = cdp()
-    await session.send('Emulation.setEmulatedMedia', { media: 'print' })
+    await commands.emulateMedia('print')
     try {
       await frame()
       const chunks = [...d.querySelectorAll<HTMLElement>('.odv-code-chunk')]
@@ -278,7 +279,7 @@ describe('code view: print', () => {
       expect(far.querySelector('.odv-code-text')!.textContent).toContain('handler')
       expect(d.body.innerText.length).toBeGreaterThan(100_000)
     } finally {
-      await session.send('Emulation.setEmulatedMedia', { media: '' })
+      await commands.emulateMedia(null)
       iframe.remove()
     }
   })
