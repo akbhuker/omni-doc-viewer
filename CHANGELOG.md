@@ -7,6 +7,26 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). Do not edit it by
 hand — write good commit messages instead.
 
+## [0.2.2](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.1...omni-doc-viewer-v0.2.2) (2026-12-14)
+
+
+### Features
+
+* **core:** make renderer and widget text translatable ([b83848d](https://github.com/akbhuker/omni-doc-viewer/commit/b83848dd3e68f08f689050347a2e36d5dfa63153))
+* **core:** make renderer and widget text translatable ([d91bfee](https://github.com/akbhuker/omni-doc-viewer/commit/d91bfee8b2484c2927bb0642c69f45ddcdec1453))
+* **epub:** show the book's table of contents in the outline sidebar ([3371159](https://github.com/akbhuker/omni-doc-viewer/commit/3371159e71b5935f6086dc65e5cb0352c1954a77))
+* **epub:** show the book's table of contents in the outline sidebar ([580e11e](https://github.com/akbhuker/omni-doc-viewer/commit/580e11eddd539b58b4fb298d2731a5abbc6c9b5a))
+* **xlsx:** show bold, italic, underline, font colours, alignment and wrap text ([1cdffbe](https://github.com/akbhuker/omni-doc-viewer/commit/1cdffbed318328a82408fdf5a9ef68baa8ba6b55))
+* **xlsx:** show bold, italic, underline, font colours, alignment and wrap text ([93545d5](https://github.com/akbhuker/omni-doc-viewer/commit/93545d57ba55358d8ccd61123921bcd5fdfa1549))
+
+
+### Bug Fixes
+
+* **core:** print margins on every sheet, whole docx pages and tall pdf pages ([3f72e23](https://github.com/akbhuker/omni-doc-viewer/commit/3f72e23893e46cc138311d31e82cabf5569dfa66))
+* **core:** print margins on every sheet, whole docx pages and tall pdf pages ([5c8a5b5](https://github.com/akbhuker/omni-doc-viewer/commit/5c8a5b5267cb4b53209ee2a9a92d7e3d0b8a88f7))
+* **core:** refuse office files that decompress beyond a real size limit ([41229a7](https://github.com/akbhuker/omni-doc-viewer/commit/41229a7b358eb12e7cfe50f09c2821832f6ea7ae))
+* **core:** refuse office files that decompress beyond a real size limit ([5c0bd1a](https://github.com/akbhuker/omni-doc-viewer/commit/5c0bd1a8bdd1f7f1bb04dbb1e9accd50d1ca1c46))
+
 ## [0.2.1](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.0...omni-doc-viewer-v0.2.1) (2026-12-12)
 
 
