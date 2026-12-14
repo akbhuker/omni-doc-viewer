@@ -65,7 +65,7 @@ describe('xlsx renderer — virtualized sheets', () => {
     const found = await result.search!.search('banana')
     expect(found.total).toBe(1)
     expect(found.matches[0]!.page).toBe(2) // on the second sheet, though the first is shown
-    result.goToPage!(2)
+    await result.goToPage!(2)
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Two')
     expect((await result.search!.search('banana')).total).toBe(1)
     result.destroy()

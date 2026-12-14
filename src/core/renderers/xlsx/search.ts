@@ -1,34 +1,38 @@
 import type { SearchOptions, SearchProvider, SearchResult } from '../../types'
-import { createTableHighlighter, scanSource, type CellMatch, type TableHighlighter } from '../../table/search'
-import type { TableSource, VirtualTable } from '../../table/VirtualTable'
+import { createTableHighlighter, type TableHighlighter } from '../../table/search'
+import type { VirtualTable } from '../../table/VirtualTable'
+import type { SheetCellMatch, SheetSearchOptions } from './protocol'
 
 /** Most matches a workbook search collects; the rest of the workbook is not scanned. */
 export const MAX_SEARCH_MATCHES = 10_000
 
-interface SheetMatch extends CellMatch {
-  sheet: number
-}
-
 export interface WorkbookSearchHost {
   sheetCount: number
-  /** The data of sheet `index` (0-based), built on demand. */
-  sourceOf(index: number): TableSource
+  /** Search every sheet (the engine does it, off the page's thread); run `id` can be cancelled. Matches are in sheet order. */
+  scan(id: number, query: string, options: SheetSearchOptions, limit: number): Promise<SheetCellMatch[]>
+  cancel(id: number): void
   /** Index of the shown sheet and its table. */
   current(): { index: number; table: VirtualTable } | undefined
-  /** Switch to sheet `index` (and tell the viewer). */
-  show(index: number): void
+  /** Switch to sheet `index` (and tell the viewer); resolves once it is shown. */
+  show(index: number): Promise<void>
 }
 
 /**
  * Search over every sheet of a workbook. Matches are in sheet order, then row
  * order, with `page` = the 1-based sheet number; selecting one switches sheet
- * and highlights its cell. Sheets are scanned in chunks that yield to the UI.
+ * and highlights its cell. The scan itself runs in the engine, in chunks that yield, so it can be cancelled.
  */
 export function createWorkbookSearch(host: WorkbookSearchHost): { provider: SearchProvider; sheetShown(): void; destroy(): void } {
-  let matches: SheetMatch[] = []
+  let matches: SheetCellMatch[] = []
   let bySheet = new Map<number, number[]>() // sheet -> indexes into `matches`
   let activeMatch = -1
   let run = 0
+  let scanning: number | undefined // the scan running in the engine
+
+  function stopScan(): void {
+    if (scanning !== undefined) host.cancel(scanning)
+    scanning = undefined
+  }
   let view: TableHighlighter | undefined
   let viewTable: VirtualTable | undefined
 
@@ -59,21 +63,23 @@ export function createWorkbookSearch(host: WorkbookSearchHost): { provider: Sear
     scope: 'document',
     async search(q: string, o?: SearchOptions): Promise<SearchResult> {
       const mine = ++run
+      stopScan()
       reset()
       if (!q.trim()) return { query: q, total: 0, matches: [] }
-      const found: SheetMatch[] = []
-      for (let sheet = 0; sheet < host.sheetCount && found.length < MAX_SEARCH_MATCHES; sheet++) {
-        const cells = await scanSource(host.sourceOf(sheet), q, {
-          ...o,
-          header: false, // column letters are not content
-          limit: MAX_SEARCH_MATCHES - found.length,
-          cancelled: () => mine !== run,
-        })
-        if (mine !== run) return { query: q, total: 0, matches: [] } // superseded by a newer search
-        for (const c of cells) found.push({ ...c, sheet })
-        await new Promise((r) => setTimeout(r, 0))
-        if (mine !== run) return { query: q, total: 0, matches: [] }
+      const { signal, ...options } = o ?? {}
+      scanning = mine
+      const onAbort = (): void => host.cancel(mine)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      let found: SheetCellMatch[]
+      try {
+        found = await host.scan(mine, q, options, MAX_SEARCH_MATCHES)
+      } catch {
+        found = [] // the engine went away (viewer destroyed)
+      } finally {
+        signal?.removeEventListener('abort', onAbort)
+        if (scanning === mine) scanning = undefined
       }
+      if (mine !== run) return { query: q, total: 0, matches: [] } // superseded by a newer search
       matches = found
       found.forEach((m, i) => {
         const list = bySheet.get(m.sheet)
@@ -87,7 +93,7 @@ export function createWorkbookSearch(host: WorkbookSearchHost): { provider: Sear
       const m = matches[i]
       if (!m) return { page: (host.current()?.index ?? 0) + 1 }
       activeMatch = i
-      if (host.current()?.index !== m.sheet) host.show(m.sheet)
+      if (host.current()?.index !== m.sheet) await host.show(m.sheet)
       const cur = host.current()
       if (!cur) return { page: m.sheet + 1 }
       cur.table.scrollToRow(m.row)
@@ -96,6 +102,7 @@ export function createWorkbookSearch(host: WorkbookSearchHost): { provider: Sear
     },
     clear() {
       run++
+      stopScan()
       reset()
     },
   }
@@ -106,6 +113,7 @@ export function createWorkbookSearch(host: WorkbookSearchHost): { provider: Sear
     sheetShown: refresh,
     destroy() {
       run++
+      stopScan()
       view?.destroy()
       view = undefined
       viewTable = undefined

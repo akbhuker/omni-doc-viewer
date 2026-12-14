@@ -105,7 +105,7 @@ describe('xlsx: search across all sheets', () => {
     const container = mount()
     const result = await renderDocument({ container, source: book(), type: 'xlsx' })
     await result.search!.search('apple')
-    result.goToPage!(2)
+    await result.goToPage!(2)
     expect(container.querySelector('tbody td')?.textContent).toBe('x')
     await result.search!.select(2)
     expect(container.querySelector('tbody tr[data-row="2"] td')?.textContent).toContain('Apple')

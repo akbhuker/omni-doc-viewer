@@ -251,6 +251,7 @@ describe('selection and copy (real events)', () => {
   it('Ctrl+A then copy returns every row, including those never rendered', async () => {
     mount()
     result = await renderDocument({ container: box!, source: makeWorkbook([{ name: 'S', rows: rowsOf(3000, 3) }]), type: 'xlsx' })
+    await result.preparePrint!() // every row has reached the page (a copy that comes earlier waits for them and uses the async clipboard)
     await frame()
     grid().focus()
     const e = key('a', { ctrlKey: true })
@@ -374,7 +375,9 @@ describe('performance', () => {
     console.log(`[perf] 100k styled rows: open ${opened.toFixed(0)} ms; scroll+render ${perScroll.toFixed(1)} ms per frame-pair`)
     expect(perScroll).toBeLessThan(150)
     expect(opened).toBeLessThan(20_000)
-    const filled = [...box!.querySelectorAll<HTMLElement>('tbody td[data-col="0"]')].filter((c) => c.style.backgroundColor)
-    expect(filled.length).toBeGreaterThan(10)
+    // Rows far down come from the engine a moment after the scroll jumped there.
+    const filled = () => [...box!.querySelectorAll<HTMLElement>('tbody td[data-col="0"]')].filter((c) => c.style.backgroundColor)
+    await until(() => filled().length > 10, 20_000)
+    expect(filled().length).toBeGreaterThan(10)
   }, 60_000)
 })

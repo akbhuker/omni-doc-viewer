@@ -57,8 +57,12 @@ export interface TableSource {
   rowCount: number
   colCount: number
   header?: string[]
-  /** Rows `[start, end)` as text cells. */
+  /** Rows `[start, end)` as text cells. A source whose rows arrive late may return blank rows for those that have not. */
   getRows(start: number, end: number): string[][]
+  /** Whether rows `[start, end)` are all really there (sources that fill in late only). Copy waits for them. */
+  rowsReady?(start: number, end: number): boolean
+  /** Resolves once rows `[start, end)` are there (sources that fill in late only). */
+  ensureRows?(start: number, end: number): Promise<void>
   /** Column widths in px (optional; measured from the first rows otherwise). */
   colWidths?: number[]
   /**
@@ -669,11 +673,36 @@ export function createVirtualTable(host: HTMLElement, source: TableSource, opts:
   }
 
   function onCopy(e: ClipboardEvent): void {
+    const rg = selRange()
+    if (rg && source.rowsReady && source.ensureRows && !source.rowsReady(rg.r0, rg.r1 + 1)) {
+      // Some of the selected rows are still on their way: copy once they are here (async clipboard).
+      e.preventDefault()
+      void source
+        .ensureRows(rg.r0, rg.r1 + 1)
+        .then(() => {
+          const late = selectionData()
+          if (late && !destroyed) return writeClipboard(late)
+        })
+        .catch(() => undefined)
+      return
+    }
     const data = selectionData()
     if (!data || !e.clipboardData) return
     e.clipboardData.setData('text/plain', data.text)
     e.clipboardData.setData('text/html', data.html)
     e.preventDefault()
+  }
+
+  async function writeClipboard(data: { text: string; html: string }): Promise<void> {
+    const clipboard = navigator.clipboard
+    if (!clipboard) return
+    if (typeof ClipboardItem === 'function' && clipboard.write) {
+      await clipboard.write([
+        new ClipboardItem({ 'text/plain': new Blob([data.text], { type: 'text/plain' }), 'text/html': new Blob([data.html], { type: 'text/html' }) }),
+      ])
+    } else {
+      await clipboard.writeText(data.text)
+    }
   }
 
   function onClick(e: MouseEvent): void {

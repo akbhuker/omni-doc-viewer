@@ -50,6 +50,7 @@ import { DocViewer } from 'omni-doc-viewer/react'
 - [Cancellation & timeouts](#cancellation--timeouts)
 - [Error handling](#error-handling)
 - [The pdf.js worker (bundler setup)](#the-pdfjs-worker-bundler-setup)
+- [The spreadsheet worker](#the-spreadsheet-worker)
 - [Framework integration](#framework-integration)
   - [Next.js / SSR](#nextjs--ssr)
 - [Bundle size & lazy loading](#bundle-size--lazy-loading)
@@ -331,7 +332,7 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `pptx` | `{ width?, height?, showHiddenSlides? }` | — | PowerPoint slide size; whether to show hidden slides. |
 | `docx` | `DocxTuning` | — | Word rendering options — headers/footers/comments/tracked changes/page breaks ([details](#configuration--per-format-tuning)). |
 | `csv` | `{ delimiter?, maxRows? }` | auto / 200 000 | Force a delimiter; cap the rows kept in memory ([details](#configuration--per-format-tuning)). |
-| `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows? }` | false / false / 200 000 | Show hidden sheets; show hidden rows and columns; cap the rows parsed per sheet. |
+| `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows?, worker?, workerSrc? }` | false / false / 200 000 / true / bundled | Show hidden sheets; show hidden rows and columns; cap the rows parsed per sheet; read in a Web Worker and where its script lives ([details](#the-spreadsheet-worker)). |
 | `html` | `{ sanitize?, height? }` | true / 80vh | HTML sanitization & iframe height. |
 | `code` | `{ highlight?, language?, maxHighlightLength? }` | true / by file name / 300 000 | Syntax highlighting for code, JSON and Markdown fences ([details](#configuration--per-format-tuning)). |
 | `limits` | `{ maxUncompressedBytes?, maxCompressionRatio? }` | 1 GiB / 200 | Zip-bomb limits for docx, pptx, xlsx and the EPUB book budget ([details](#security)). |
@@ -597,7 +598,7 @@ The viewer is styled entirely through `--odv-*` custom properties (toolbar, stag
 
 Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, `--odv-toolbar-bg`, `--odv-toolbar-fg`, `--odv-toolbar-hover`, `--odv-toolbar-active`, `--odv-input-bg`, `--odv-input-border`, `--odv-accent`, `--odv-accent-ring`, `--odv-page-bg`, `--odv-page-shadow`, `--odv-page-filter`, `--odv-highlight`, `--odv-highlight-active`, `--odv-selection`, `--odv-link` (spreadsheet links), `--odv-surface`, `--odv-surface-alt`, `--odv-error`, and the syntax colours `--odv-code-comment`, `--odv-code-keyword`, `--odv-code-string`, `--odv-code-number`, `--odv-code-title`, `--odv-code-attr`, `--odv-code-builtin`, `--odv-code-addition`, `--odv-code-deletion`. When no `theme` is passed nothing is tagged and the light defaults apply — existing integrations look exactly as before.
 
-**Content Security Policy.** Stylesheets are injected through constructable stylesheets (`adoptedStyleSheets`), which CSP `style-src` doesn't restrict; where that API is missing they fall back to `<style>` elements carrying your nonce: `<DocViewer styleNonce={nonce} />` or `renderDocument({ styleNonce })` / `setStyleNonce(nonce)`. Inline styles are set through the CSSOM (`element.style.x = …`), which is likewise CSP-clean. The pdf.js worker needs `worker-src` to allow its URL (or `blob:` when a CDN fallback is used).
+**Content Security Policy.** Stylesheets are injected through constructable stylesheets (`adoptedStyleSheets`), which CSP `style-src` doesn't restrict; where that API is missing they fall back to `<style>` elements carrying your nonce: `<DocViewer styleNonce={nonce} />` or `renderDocument({ styleNonce })` / `setStyleNonce(nonce)`. Inline styles are set through the CSSOM (`element.style.x = …`), which is likewise CSP-clean. The pdf.js worker needs `worker-src` to allow its URL (or `blob:` when a CDN fallback is used); so does the [spreadsheet worker](#the-spreadsheet-worker).
 
 ### Customizing the toolbar & translations
 
@@ -768,7 +769,7 @@ function renderDocument(options: RenderOptions): Promise<RenderResult>
 | `pptx` | `{ width?, height?, showHiddenSlides? }` | Slide size; hidden slides. |
 | `docx` | `DocxTuning` | Word options (headers, footers, comments, changes, page breaks). |
 | `csv` | `{ delimiter?, maxRows? }` | Delimiter override; row cap (default 200 000). |
-| `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows? }` | Hidden sheets; hidden rows/columns; per-sheet row cap. |
+| `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows?, worker?, workerSrc? }` | Hidden sheets; hidden rows/columns; per-sheet row cap; the [worker](#the-spreadsheet-worker). |
 | `html` | `{ sanitize?, height? }` | HTML sanitization & iframe height. |
 | `code` | `{ highlight?, language?, maxHighlightLength? }` | Syntax highlighting for code, JSON and Markdown fences. |
 | `limits` | `{ maxUncompressedBytes?, maxCompressionRatio? }` | Zip-bomb limits (default 1 GiB inflated, ratio 200); see [Security](#security). |
@@ -843,8 +844,9 @@ interface RenderResult {
   // optional capabilities a renderer may implement (used by the viewer controller):
   setScale?(scale): Promise<void> | void       // crisp re-rasterization at a new scale
   rotate?(deg): Promise<void> | void           // native rotation
-  goToPage?(n): void                           // e.g. switch spreadsheet tab
+  goToPage?(n): void | Promise<void>           // e.g. switch spreadsheet tab (a big sheet's rows may have to arrive first)
   getPrintHtml?(): string                      // full printable HTML when the DOM only holds a window of the data
+  preparePrint?(): Promise<void>               // resolves when getPrintHtml() has everything (data that arrives in the background); the viewer awaits it before printing
   getText?(page?, signal?): Promise<string>    // plain text of a page / the whole document
   renderPageImage?(page, { dpi, signal }): Promise<{ blob, width, height }>   // page raster, used to print a watermarked PDF
   search?: SearchProvider                      // in-document search
@@ -966,6 +968,7 @@ What stays up to you:
 
 `.xlsx`, `.xls`, `.ods` and the other [spreadsheet formats](#supported-formats) open as sheet tabs over a virtualized grid (only the rows near the viewport are in the DOM, so 100 000-row sheets stay fast). CSV/TSV files share the same grid, so selection and copy work there too.
 
+- **Responsive.** Workbooks are read in a Web Worker, so even a 25 MB file does not freeze scrolling, clicks or the loading spinner while it opens; the rest of a big sheet streams in behind the first screen. If no worker can start, the page falls back to reading on its own thread and warns `xlsx/worker-fallback`. See [The spreadsheet worker](#the-spreadsheet-worker).
 - **Formatting.** Cell **fill colours** are drawn, with the text colour switched to white or near-black so it stays readable on dark and light fills (theme colours and tints are resolved). Numbers and dates are right-aligned, text left-aligned, booleans and errors centred, as in Excel. For `.xlsx`, `.xlsm`, `.xltx` and `.xltm` files the cell's **font** and **alignment** are shown too: bold, italic, underline (single and double), strike-through, the font colour (RGB, theme colours with tints, and the indexed palette), the font size (relative to the workbook's default font, kept within 85 % to 130 %), horizontal alignment (it overrides the number/text default above), vertical `top`/`bottom`, indent and **wrap text**. They are read from `xl/styles.xml` and from each cell's style index in the worksheet XML, one sheet at a time the first time it is shown, copied or printed (about 10 bytes of memory per styled cell, and about 0.4 s for a 100 000 x 10 sheet). **`.xls`, `.xlsb` and `.ods` files show fill colours only**: those formats do not go through that reader. Details:
   - *Readable colours.* An explicit font colour is used as it is when it has at least 3:1 contrast with what is behind the cell: its fill, or the viewer's surface colour (`--odv-surface`) in the current light or dark theme. When it does not (Excel's dark red `#C00000` or dark green on the dark theme, amber `#FFC000` on white), its **lightness is adjusted, keeping the hue**: as little as possible, towards the side that contrasts more (lighter on dark backgrounds, darker on light ones), until it reaches 4.5:1 (or 3:1 if that is all that can be reached), so red negatives stay red and green positives stay green. Greys and white have no hue to keep, so they get the automatic colour (the readable black/white for a fill, the theme's own text colour otherwise). Excel's default black font therefore stays theme-coloured, and turns light in dark mode. The check follows the theme when it changes at run time.
   - *Wrap text.* Rows have a fixed height in the virtual grid, so a wrapped cell shows as many lines as fit in the row (two) and ends in an ellipsis; it is not enlarged. Wrapped cells are never drawn in a larger font. Formatting applied to only part of a cell's text (rich text), conditional formats, and styles set on a whole row or column are not shown.
@@ -1031,6 +1034,8 @@ interface RenderTuning {
     showHiddenSheets?: boolean // render sheets Excel marks hidden / very hidden. Default false
     showHiddenCells?: boolean  // show rows and columns hidden in the workbook. Default false
     maxRows?: number           // rows parsed per sheet; the rest are counted. Default 200000
+    worker?: boolean           // read workbooks in a Web Worker so the page never freezes. Default true
+    workerSrc?: string         // URL of the spreadsheet worker script when your bundler can't resolve it (see worker section)
   }
   html?: {
     sanitize?: boolean         // DOMPurify before display (the iframe is sandboxed regardless). Default true
@@ -1062,6 +1067,8 @@ interface RenderTuning {
 | `docx.ignoreLastRenderedPageBreak` | `true` | Set `false` for documents saved by MS Word to get pagination that matches Word's. |
 | `docx.renderComments` / `docx.renderChanges` | `false` | Show review comments / tracked changes. |
 | `xlsx.showHiddenCells` | `false` | Show rows and columns hidden in the workbook. When some are hidden, an `xlsx/hidden-cells` warning says how many. They are only hidden from view: the original file, including its download, still contains them. |
+| `xlsx.worker` | `true` | Read and search workbooks in a Web Worker. `false` reads on the page's own thread (the page freezes while a big file opens) and never starts a worker. If a worker can't start, the page falls back by itself and warns `xlsx/worker-fallback`. See [the spreadsheet worker](#the-spreadsheet-worker). |
+| `xlsx.workerSrc` | bundled | URL of the spreadsheet worker script (`dist/xlsx.worker.standalone.js` hosted by you), for bundlers that can't resolve the bundled one. |
 | `code.highlight` | `true` | Set `false` to show code, JSON and Markdown fences as plain monospace text (nothing from highlight.js is downloaded). |
 | `code.language` | from the file name | Force a language for a file without a useful extension (`'python'`, `'ts'`, `'dockerfile'`, …). Unknown names stay plain: the language is never guessed. Does not affect Markdown fences, which use their own ```` ```lang ```` tag. |
 | `code.maxHighlightLength` | `300000` | Highlighting runs on the main thread (about 0.3–0.4 s for 300 000 characters in Chrome), so larger files, and files with a line over 1000 characters (minified bundles), are shown plain. For Markdown the budget is shared by all fences in the document. Raise it if you accept a longer pause. |
@@ -1207,6 +1214,8 @@ Warning codes currently emitted:
 | `csv/truncated` | The row cap (`csv.maxRows`) cut the data; `details = { rows, total }`. |
 | `xlsx/truncated` | A sheet exceeded `xlsx.maxRows`; `details = { sheet, rows, total }`. |
 | `xlsx/hidden-cells` | A sheet has hidden rows or columns that aren't shown (see `xlsx.showHiddenCells`); `details = { sheet, rows, cols }`. |
+| `xlsx/worker-fallback` | The spreadsheet worker couldn't start (blocked by a CSP, a bundler that didn't emit it, `file://`, a wrong `xlsx.workerSrc`); the workbook is read on the page's own thread, which freezes the page while a big file opens. `details = { reason, workerSrc }`. See [the spreadsheet worker](#the-spreadsheet-worker). |
+| `xlsx/sheet-failed` | A sheet could not be read after the workbook was open (the worker died, e.g. out of memory); `details = { sheet }`. |
 | `code/highlight-failed` | The syntax highlighter (or the grammar for this language) couldn't be loaded, e.g. offline or blocked by a CSP; the code is shown as plain text. |
 | `html/unsanitized` | DOMPurify couldn't run or didn't work in this environment; only the iframe sandbox protects the page. |
 | `docx/removed-unsafe-content` | The Word document contained something that could run code or reach the network and it was removed (see [Security](#security)); `details = { elements, attributes, links, resources, styles, externalRelationships }` are the counts. At most once per document. |
@@ -1289,6 +1298,52 @@ Without a password (or after cancelling) the render rejects with `RenderError` c
 
 ---
 
+## The spreadsheet worker
+
+SheetJS needs seconds to read a big workbook (an 18-27 MB `.xlsx` took 13-23 s in Chrome), and on the page's own thread that freezes everything: no scrolling, no clicks, no spinner. So `.xlsx`, `.xls`, `.ods` and the other spreadsheet formats are read **in a Web Worker**: the archive check, the parse, the style scan, search and text export all run there, and the page only receives the rows it shows. While a big workbook opens, the page stays responsive: in Chrome, a 25 MB workbook of 200 000 x 20 cells blocked the page for 16.6 s when read on the page, and with the worker no main-thread task over 50 ms was measured (opening takes about as long as before, the parse just no longer runs on the page).
+
+How the page and the worker split the work:
+
+- The worker keeps the parsed workbook. It sends the page **row chunks** (about 32 000 cells each): one packed string per chunk plus two small typed arrays (cell styles, hyperlinks), so a 200 000 x 20 sheet costs the page roughly the size of its text instead of one object per cell.
+- Only the chunk with the first rows is awaited before a sheet is drawn. The rest of the sheet streams in behind it, in order, and a chunk the grid asks for jumps the queue. A row whose chunk has not arrived yet shows **blank for a moment** (when you jump far down a big sheet before it has loaded) and fills in when it arrives; scrolling never waits.
+- Search runs in the worker over every sheet and can be cancelled by the next search. Copy waits for the selected rows if some are still on their way. Print and `getText()` read the whole sheet from the worker.
+- Switching to a sheet that has not been shown yet takes a moment (the old sheet stays up until the new one's first rows arrive); `result.goToPage()` therefore returns a promise.
+- Destroying the viewer, loading another document or aborting the load **terminates the worker** (and whatever it was parsing).
+
+### Bundlers
+
+The worker is resolved the way modern bundlers expect, from the library's own file:
+
+```ts
+new Worker(new URL('./xlsx.worker.js', import.meta.url), { type: 'module' })
+```
+
+**Vite, webpack 5, Parcel and Next.js** see that and emit the worker (together with SheetJS) as a hashed asset: nothing to configure. The package ships two worker files in `dist/`:
+
+| File | What it is |
+| --- | --- |
+| `xlsx.worker.js` | What the bundler picks up. It imports SheetJS (`@e965/xlsx`) as a package, so it needs a bundler. |
+| `xlsx.worker.standalone.js` | The same worker with SheetJS inside (about 0.5 MB), for hosting yourself. |
+
+Before using a worker the library waits for its hello message, so a worker that cannot load is detected (a 404, an SPA `index.html` served in its place, a blocked CSP, a bundler that left the URL alone): the render then **falls back to reading the workbook on the page's own thread** and reports an `xlsx/worker-fallback` warning whose `details.reason` says why. Nothing else changes; only a big workbook freezes the page again.
+
+If your bundler cannot resolve the worker (most often **Vite's dependency pre-bundling in dev**, which moves the library away from its worker file: add `optimizeDeps: { exclude: ['omni-doc-viewer'] }`, or use the explicit URL below), host `dist/xlsx.worker.standalone.js` yourself and point at it:
+
+```tsx
+// copy node_modules/omni-doc-viewer/dist/xlsx.worker.standalone.js to your public/ folder, then:
+<DocViewer source={file} xlsx={{ workerSrc: '/xlsx.worker.standalone.js' }} />
+renderDocument({ container, source: file, xlsx: { workerSrc: '/xlsx.worker.standalone.js' } })
+```
+
+Other things to know:
+
+- **CSP.** The worker needs `worker-src` to allow its URL (`'self'` for a file you host; bundlers emit it next to your other assets). When it is blocked, the fallback above applies.
+- **No worker at all** (`xlsx: { worker: false }`, SSR, an old browser): the page reads the workbook itself, as before, without a warning for `worker: false`.
+- **CommonJS** builds fall back the same way when the bundler cannot locate the worker.
+- **Memory.** The parsed workbook lives in the worker, off the page's heap; the page holds only the packed rows of the sheet that is shown (the other sheets' rows are dropped when you leave them). In Chrome, a 100 000 x 20 sheet added about 30 MB to the page's JS heap (about 330 MB when read on the page).
+
+---
+
 ## Framework integration
 
 The core is framework-agnostic: give it a DOM element and a source.
@@ -1351,7 +1406,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
 ## Security
 
 - **Everything is client-side.** Files are never uploaded; nothing leaves the browser.
-- **Office files are zip archives, and archives can be bombs.** Before the Word, PowerPoint or spreadsheet engine sees a `.docx`, `.pptx`, `.xlsx` (`.xlsm`, `.xlsb`, `.ods`, …) the library walks the zip's central directory itself (entry count, name lengths and offsets are bounds-checked; overlapping entries, ZIP64 and split archives are refused) and cross-checks it against every local header, because the engines read a zip differently (SheetJS takes the method and sizes from the local header and inflates to the end of the stream; JSZip trusts the central directory and finds the end record anywhere in the file): files whose headers disagree, whose entry counts differ, that have data before the archive, or whose deflate data does not end exactly where the directory says are refused as `ARCHIVE_INVALID`, so every engine reads what was measured. It then inflates every part just to count the bytes it really produces, keeping nothing. The sizes in the zip headers are never trusted, only used to refuse early. It stops and rejects with `RenderError` `ARCHIVE_TOO_LARGE` the moment the real total passes `limits.maxUncompressedBytes` (default 1 GiB), a part past 10 MB expands more than `limits.maxCompressionRatio` (default 200) times, or the archive lists more than 20 000 files; a malformed directory is `ARCHIVE_INVALID`. The check uses the browser's native `DecompressionStream('deflate-raw')` and falls back to a small built-in decoder where it is missing or lenient about stream ends (older browsers, Node). In Chrome it inflates around 500 MB/s: a 27 MB `.xlsx` that unpacks to 192 MB is checked in about 0.3 s (SheetJS then needs about 23 s to parse it) and a 30 MB `.docx` of images in about 0.02 s. Non-zip input (legacy `.xls`, CSV, flat XML) is skipped (a spreadsheet is only read as a zip when it starts with `PK`, as SheetJS does; other input with no end-of-central-directory record is not an archive). `<DocViewer limits={{ maxUncompressedBytes: 2 * 1024 ** 3 }} />` or `renderDocument({ limits })` change the limits; an EPUB reads the same option for its book-wide budget (200 MB and ratio 150 by default). Opening a file on purpose built to stay just under the limits can still cost up to about 2 s of inflating before it is accepted or refused.
+- **Office files are zip archives, and archives can be bombs.** Before the Word, PowerPoint or spreadsheet engine sees a `.docx`, `.pptx`, `.xlsx` (`.xlsm`, `.xlsb`, `.ods`, …) the library walks the zip's central directory itself (entry count, name lengths and offsets are bounds-checked; overlapping entries, ZIP64 and split archives are refused) and cross-checks it against every local header, because the engines read a zip differently (SheetJS takes the method and sizes from the local header and inflates to the end of the stream; JSZip trusts the central directory and finds the end record anywhere in the file): files whose headers disagree, whose entry counts differ, that have data before the archive, or whose deflate data does not end exactly where the directory says are refused as `ARCHIVE_INVALID`, so every engine reads what was measured. It then inflates every part just to count the bytes it really produces, keeping nothing. The sizes in the zip headers are never trusted, only used to refuse early. It stops and rejects with `RenderError` `ARCHIVE_TOO_LARGE` the moment the real total passes `limits.maxUncompressedBytes` (default 1 GiB), a part past 10 MB expands more than `limits.maxCompressionRatio` (default 200) times, or the archive lists more than 20 000 files; a malformed directory is `ARCHIVE_INVALID`. The check uses the browser's native `DecompressionStream('deflate-raw')` and falls back to a small built-in decoder where it is missing or lenient about stream ends (older browsers, Node). In Chrome it inflates around 500 MB/s: a 27 MB `.xlsx` that unpacks to 192 MB is checked in about 0.3 s (for spreadsheets inside the [spreadsheet worker](#the-spreadsheet-worker), so the page does not feel it) (SheetJS then needs about 23 s to parse it) and a 30 MB `.docx` of images in about 0.02 s. Non-zip input (legacy `.xls`, CSV, flat XML) is skipped (a spreadsheet is only read as a zip when it starts with `PK`, as SheetJS does; other input with no end-of-central-directory record is not an archive). `<DocViewer limits={{ maxUncompressedBytes: 2 * 1024 ** 3 }} />` or `renderDocument({ limits })` change the limits; an EPUB reads the same option for its book-wide budget (200 MB and ratio 150 by default). Opening a file on purpose built to stay just under the limits can still cost up to about 2 s of inflating before it is accepted or refused.
 - **EPUB is untrusted markup.** Chapters are parsed inertly, sanitized with DOMPurify (no scripts, frames, forms, `<style>`/`<link>`, or event handlers), stripped of the book's CSS and inline styles, and walked a second time: images resolve only from inside the zip (object URLs, revoked on destroy) and anything remote, unresolvable or using `url(...)` is removed; zip paths are percent-decoded and refused when they climb out of the archive; links open `http(s)`/`mailto` in a new tab with `rel="noopener noreferrer"` and every other scheme is dropped; element ids are namespaced per chapter. Archives are inflated through a counting stream that ignores the sizes in the zip headers: an entry is abandoned as soon as it passes its limit or an implausible compression ratio, and the whole book is capped at 200 MB inflated (a decompression bomb gets a placeholder and an `epub/size-limit` warning, not a frozen tab). If DOMPurify can't be loaded the book is shown as plain text.
 - **Word and PowerPoint files are untrusted markup.** `docx-preview` and `pptx-preview` build their own DOM from the file, so a pass over everything they produce (and over whatever they add later, such as charts) removes what could run code or touch the network, and reports it once per document as `docx/removed-unsafe-content` / `pptx/removed-unsafe-content` with counts. Removed: `<script>`, `<iframe>`, `<object>`, `<embed>`, form controls, `<base>`, `<meta>`, `<link>`, external SVG `<use>` and animation elements; every `on*` attribute, `srcdoc`, `srcset` and the like; links that are not `http(s)`, `mailto` or an in-document `#anchor` (`javascript:`, `vbscript:`, `data:`, `file:`, `ppaction:` … are unlinked, their text stays); images and media that are not `blob:` or inline `data:` (a remote or linked picture is never requested: nothing is fetched on behalf of the document); and CSS the file smuggles in through font names, list text or VML shapes, namely `url()` to anything but an inline image or font, `@import`, `expression()`, `image-set()`, bindings, and rules that escape the document's own scope (a crafted value can't close its rule and restyle your page). Normal formatting, fonts, colours, tables, lists and embedded pictures are left alone. Kept links open in a new tab with `rel="noopener noreferrer"`, and in-document anchors scroll inside the document without touching the page's URL or hash. For PowerPoint the package is also cleaned before the engine reads it: external relationships (hyperlinks, linked pictures, linked media, OLE) are dropped, and linked pictures become a blank image so the layout is kept. A Word `altChunk` (embedded HTML, which `docx-preview` would put in an unsandboxed iframe) is shown as sanitized inline markup instead: no frame, object or embed element is ever created. Every id in a Word document gets a per-document prefix (with in-document links and `url(#…)` references rewritten to match) and `name` attributes are dropped, so a bookmark called `location` or `alert` can't shadow properties of your page (DOM clobbering).
 - **RTF becomes DOM, never markup.** The parser is iterative (deep nesting or a huge `\bin` length can't hang or overflow it), the page is built with `createElement`/`textContent` only, and links are limited to `http`, `https` and `mailto`.
@@ -1441,6 +1496,10 @@ The pdf.js worker URL didn't serve JavaScript (usually a 404, or an SPA route th
 ### "The API version … does not match the Worker version"
 
 Two copies of `pdfjs-dist` are in play (yours and this package's). Dedupe them in your lockfile, or set `pdf.workerSrc` to the worker of the copy this package resolves.
+
+### A big spreadsheet freezes the page / `xlsx/worker-fallback` warning
+
+The spreadsheet worker could not start, so the workbook was read on the page's own thread. `details.reason` of the warning says why (a missing file, a CSP that blocks it, `file://`, a wrong `xlsx.workerSrc`). Let your bundler emit the worker, or host `xlsx.worker.standalone.js` and set `xlsx.workerSrc`. See [The spreadsheet worker](#the-spreadsheet-worker).
 
 ### CJK text renders as boxes / JPEG‑2000 images are blank
 

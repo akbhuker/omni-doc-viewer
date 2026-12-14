@@ -322,6 +322,17 @@ pnpm test:browser    # if you touched a renderer, the worker setup, or fetching
 pnpm build           # make sure the library still builds (dist/)
 ```
 
+Spreadsheets run in a Web Worker (`src/core/renderers/xlsx/xlsx.worker.ts`), so `pnpm test`
+also runs the spreadsheet dom tests a second time with a stand-in `Worker` (the `dom-worker`
+project in `vitest.config.ts`, which proves the page and the engine talk correctly over
+messages). If you changed that area, also build and run the browser test that loads the
+built `dist/` the way a bundler would:
+
+```bash
+pnpm build
+pnpm exec vitest run --project browser test/browser/xlsx-worker.dist.test.ts   # skipped when dist/ is missing
+```
+
 CI runs exactly these on every pull request (on Node 22 and 24), plus a
 production-dependency security audit (`pnpm audit --prod --audit-level=high`).
 
@@ -519,6 +530,7 @@ to store or renew. One-time setup on npmjs.com: package **omni-doc-viewer** →
 | Hooks don't run at all | They're installed by `pnpm install` (via Husky). Re-run it, and make sure you're inside a git checkout. |
 | `pnpm verify` passes locally but CI fails on lint | CI uses the same command; check you're on Node ≥ 20 and ran `pnpm install` after pulling (the lint config may have changed). |
 | pdf.js "worker" errors in the demo | Vite resolves the worker automatically; if you changed how it's resolved, see README → *The pdf.js worker*. |
+| `xlsx/worker-fallback` warning in the demo or your app | The spreadsheet worker did not start; the warning's `details.reason` says why. See README → *The spreadsheet worker*. |
 | Windows: line-ending noise in diffs | `git config core.autocrlf input`. |
 
 ---

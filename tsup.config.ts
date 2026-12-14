@@ -1,25 +1,46 @@
 import { defineConfig } from 'tsup'
 
-export default defineConfig({
-  entry: {
-    index: 'src/core/index.ts',
-    'react/index': 'src/react/index.ts',
+// Heavy engines stay external so the consumer's bundler code-splits them
+// (they are dynamically imported inside each renderer).
+const external = ['react', 'react-dom', 'pdfjs-dist', 'docx-preview', '@e965/xlsx', 'pptx-preview', 'utif2']
+
+const worker = 'src/core/renderers/xlsx/xlsx.worker.ts'
+
+export default defineConfig([
+  {
+    entry: {
+      index: 'src/core/index.ts',
+      'react/index': 'src/react/index.ts',
+    },
+    format: ['esm', 'cjs'],
+    dts: true,
+    splitting: true,
+    treeshake: true,
+    sourcemap: true,
+    // No `clean` here: the three builds run in parallel, so one config cleaning `dist/` could delete
+    // another's output. `pnpm build` empties `dist/` once before tsup starts instead.
+    external,
   },
-  format: ['esm', 'cjs'],
-  dts: true,
-  splitting: true,
-  treeshake: true,
-  sourcemap: true,
-  clean: true,
-  // Heavy engines stay external so the consumer's bundler code-splits them
-  // (they are dynamically imported inside each renderer).
-  external: [
-    'react',
-    'react-dom',
-    'pdfjs-dist',
-    'docx-preview',
-    '@e965/xlsx',
-    'pptx-preview',
-    'utif2',
-  ],
-})
+  // The spreadsheet worker, as `dist/xlsx.worker.js`: the library finds it with
+  // `new Worker(new URL('./xlsx.worker.js', import.meta.url), { type: 'module' })`, which
+  // bundlers (Vite, webpack 5, Parcel, Next.js) pick up and bundle together with `@e965/xlsx`.
+  {
+    entry: { 'xlsx.worker': worker },
+    format: ['esm'],
+    splitting: false,
+    treeshake: true,
+    sourcemap: true,
+    external,
+  },
+  // The same worker with SheetJS inside, for hosting yourself (`xlsx.workerSrc`) without a bundler.
+  {
+    entry: { 'xlsx.worker.standalone': worker },
+    format: ['esm'],
+    splitting: false,
+    treeshake: true,
+    sourcemap: true,
+    minify: true,
+    external: external.filter((name) => name !== '@e965/xlsx'),
+    noExternal: ['@e965/xlsx'],
+  },
+])
