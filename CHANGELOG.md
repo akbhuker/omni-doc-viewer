@@ -7,6 +7,14 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). Do not edit it by
 hand — write good commit messages instead.
 
+## [0.2.5](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.4...omni-doc-viewer-v0.2.5) (2026-12-14)
+
+
+### Bug Fixes
+
+* **markdown:** drop style, link, meta and base elements from markdown files ([838bb44](https://github.com/akbhuker/omni-doc-viewer/commit/838bb4403e6d446bab25d2ad8b5a4ffa9868a9e9))
+* **viewer:** keep the watermark visible whatever css the document brings ([8900610](https://github.com/akbhuker/omni-doc-viewer/commit/89006102016f0993e35f27c5afc3a311bd1cdd21))
+
 ## [0.2.4](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.3...omni-doc-viewer-v0.2.4) (2026-12-14)
 
 
