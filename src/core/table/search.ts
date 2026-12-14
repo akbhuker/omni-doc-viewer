@@ -74,9 +74,9 @@ export function createTableHighlighter(table: VirtualTable): TableHighlighter {
   }
 
   function cellNode(row: number, col: number): Text | undefined {
-    // A hyperlinked cell holds its text inside an <a>.
+    // A hyperlinked cell holds its text inside an <a>, a wrapped one inside a <div>.
     let node: Node | null | undefined = cellEl(row, col)?.firstChild
-    while (node && node.nodeType === Node.ELEMENT_NODE && (node as Element).tagName === 'A') node = node.firstChild
+    while (node && node.nodeType === Node.ELEMENT_NODE && ((node as Element).tagName === 'A' || (node as Element).tagName === 'DIV')) node = node.firstChild
     return node && node.nodeType === Node.TEXT_NODE ? (node as Text) : undefined
   }
 

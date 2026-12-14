@@ -22,6 +22,7 @@ export {
   type TableSource,
   type VirtualTableOptions,
   type CellInfo,
+  type CellTextStyle,
   type CellLink,
   type CellPos,
   type CellRange,

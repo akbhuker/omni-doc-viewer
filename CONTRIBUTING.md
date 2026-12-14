@@ -75,7 +75,9 @@ omni-doc-viewer/
 │  │     ├─ pdf.ts             #     pdf.js — canvas + text layer, virtualized
 │  │     ├─ docx.ts            #     docx-preview
 │  │     ├─ xlsx/              #     SheetJS (@e965/xlsx): sheets and tabs (index.ts), cell fills (style.ts),
-│  │     │                     #     frozen panes (frozen.ts), hyperlinks (links.ts), all-sheet search (search.ts)
+│  │     │                     #     fonts / alignment / wrap from xl/styles.xml + each cell's `s` index (cellstyle.ts),
+│  │     │                     #     the theme's surface colour (surface.ts), frozen panes (frozen.ts),
+│  │     │                     #     hyperlinks (links.ts), all-sheet search (search.ts)
 │  │     ├─ pptx/              #     pptx-preview + our EMF/WMF + placeholder fixes
 │  │     ├─ tiff.ts            #     utif2 — lazily decoded canvas per page (+ our own IFD reader)
 │  │     ├─ epub.ts            #     JSZip + DOMPurify, no network, one page per chapter

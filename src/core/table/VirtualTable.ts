@@ -15,8 +15,37 @@ export interface CellInfo {
   bg?: string
   /** CSS text colour (set with `bg` so text stays readable on the fill). */
   color?: string
-  align?: 'right' | 'center'
+  align?: 'left' | 'right' | 'center'
   link?: CellLink
+  bold?: boolean
+  italic?: boolean
+  underline?: 'single' | 'double'
+  strike?: boolean
+  /** Font size as a percentage of the table's text size. */
+  size?: number
+  /**
+   * Wrap the text. The row height stays fixed, so a wrapped cell shows as many
+   * lines as fit in the row (two) and ends in an ellipsis.
+   */
+  wrap?: boolean
+  /** Vertical position when not centred. */
+  valign?: 'top' | 'bottom'
+  /** Indent levels (about one character each) on the side the text is aligned to. */
+  indent?: number
+}
+
+/**
+ * Text styling that survives outside the live grid (clipboard, print): the page there
+ * is white, so `color` has been checked to be readable on white.
+ */
+export interface CellTextStyle {
+  bold?: boolean
+  italic?: boolean
+  underline?: 'single' | 'double'
+  strike?: boolean
+  /** `#rrggbb` */
+  color?: string
+  align?: 'left' | 'center' | 'right'
 }
 
 export interface CellPos {
@@ -44,6 +73,8 @@ export interface TableSource {
   frozen?: { rows: number; cols: number }
   /** Fill, alignment and link of one cell (0-based, relative to the data rows). */
   getCellInfo?(row: number, col: number): CellInfo | undefined
+  /** Text styling of one cell for the clipboard and print output (0-based, relative to the data rows). */
+  getCellTextStyle?(row: number, col: number): CellTextStyle | undefined
 }
 
 export interface VirtualTableOptions {
@@ -101,6 +132,18 @@ const TABLE_CSS = `
 .odv-table tr.odv-table-spacer td{border:0;padding:0;background:transparent}
 .odv-table td.odv-num{text-align:right}
 .odv-table td.odv-ctr{text-align:center}
+.odv-table td.odv-left{text-align:left}
+.odv-table td.odv-b{font-weight:700}
+.odv-table td.odv-i{font-style:italic}
+.odv-table td.odv-u{text-decoration:underline}
+.odv-table td.odv-uu{text-decoration:underline double}
+.odv-table td.odv-s{text-decoration:line-through}
+.odv-table td.odv-u.odv-s{text-decoration:underline line-through}
+.odv-table td.odv-uu.odv-s{text-decoration:underline line-through double}
+.odv-table td.odv-top{vertical-align:top}
+.odv-table td.odv-bottom{vertical-align:bottom}
+.odv-table td .odv-wrap{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;
+  white-space:normal;overflow-wrap:anywhere;line-height:1;max-height:26px;text-align:inherit}
 .odv-table td a{color:var(--odv-link,#0563c1);text-decoration:underline;cursor:pointer}
 .odv-table td.odv-filled a{color:inherit}
 .odv-table td.odv-sel{box-shadow:inset 0 0 0 9999px var(--odv-selection,rgba(59,130,246,.3))}
@@ -319,6 +362,9 @@ export function createVirtualTable(host: HTMLElement, source: TableSource, opts:
 
   function fillCell(td: HTMLTableCellElement, text: string, info: CellInfo | undefined): void {
     const link = info?.link
+    // Wrapped text sits in a box clipped to the row height (a table cell would grow with its text).
+    const holder: HTMLElement = info?.wrap ? td.appendChild(document.createElement('div')) : td
+    if (holder !== td) holder.className = 'odv-wrap'
     if (link && text) {
       const a = document.createElement('a')
       a.textContent = text
@@ -330,19 +376,31 @@ export function createVirtualTable(host: HTMLElement, source: TableSource, opts:
         a.dataset.odvInternal = link.internal
         a.setAttribute('role', 'link')
       }
-      td.appendChild(a)
+      holder.appendChild(a)
     } else {
-      td.textContent = text
+      holder.textContent = text
     }
     if (!info) return
     const classes: string[] = []
     if (info.align === 'right') classes.push('odv-num')
     else if (info.align === 'center') classes.push('odv-ctr')
+    else if (info.align === 'left') classes.push('odv-left')
     if (info.bg) {
       td.style.backgroundColor = info.bg
       classes.push('odv-filled')
     }
     if (info.color) td.style.color = info.color
+    if (info.bold) classes.push('odv-b')
+    if (info.italic) classes.push('odv-i')
+    if (info.underline) classes.push(info.underline === 'double' ? 'odv-uu' : 'odv-u')
+    if (info.strike) classes.push('odv-s')
+    if (info.valign) classes.push(info.valign === 'top' ? 'odv-top' : 'odv-bottom')
+    if (info.size) td.style.fontSize = `${info.size}%`
+    if (info.indent) {
+      const px = `${10 + info.indent * 9}px`
+      if (info.align === 'right') td.style.paddingRight = px
+      else td.style.paddingLeft = px
+    }
     if (classes.length) td.className = classes.join(' ')
   }
 

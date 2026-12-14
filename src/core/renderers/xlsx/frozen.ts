@@ -13,7 +13,7 @@ export interface FrozenPane {
   cols: number
 }
 
-type Part = { content?: unknown } | undefined
+export type Part = { content?: unknown } | undefined
 
 /** Bytes of a part to decode: the head always ends well before `<sheetData`. */
 const HEAD_BYTES = 16 * 1024
@@ -36,13 +36,13 @@ const unescapeXml = (s: string): string =>
     }
   })
 
-function attrs(tag: string): Record<string, string> {
+export function attrs(tag: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const m of tag.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) out[m[1]!] = m[2] ?? m[3] ?? ''
   return out
 }
 
-function textOf(part: Part, max = Infinity): string | undefined {
+export function textOf(part: Part, max = Infinity): string | undefined {
   const c = part?.content
   if (typeof c === 'string') return c.slice(0, max)
   if (c instanceof Uint8Array || Array.isArray(c)) {
@@ -78,20 +78,26 @@ export function parseFrozenPane(xml: string): FrozenPane | undefined {
 }
 
 /**
- * Frozen panes per sheet, in `sheetNames` order. `files` are SheetJS's
- * `bookFiles` entries (only zip workbooks have `xl/workbook.xml`; anything else
- * yields no panes).
+ * The zip entry of every worksheet, in `sheetNames` order, and of the styles part.
+ * Only zip workbooks have `xl/workbook.xml`; anything else yields no parts.
  */
-export function readFrozenPanes(files: Record<string, Part> | undefined, sheetNames: string[]): Array<FrozenPane | undefined> {
-  const none = sheetNames.map(() => undefined)
+export function workbookParts(
+  files: Record<string, Part> | undefined,
+  sheetNames: string[],
+): { sheets: Array<string | undefined>; styles?: string } {
+  const none = { sheets: sheetNames.map(() => undefined) }
   try {
     const workbook = textOf(files?.['xl/workbook.xml'])
     const rels = textOf(files?.['xl/_rels/workbook.xml.rels'])
     if (!workbook || !rels) return none
     const targets = new Map<string, string>()
+    let styles: string | undefined
     for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
       const a = attrs(m[0])
-      if (a.Id && a.Target) targets.set(a.Id, resolveTarget(a.Target, 'xl/workbook.xml'))
+      if (!a.Id || !a.Target) continue
+      const target = resolveTarget(a.Target, 'xl/workbook.xml')
+      targets.set(a.Id, target)
+      if (a.Type?.endsWith('/styles')) styles = target
     }
     const partByName = new Map<string, string>()
     for (const m of workbook.matchAll(/<sheet\b[^>]*>/g)) {
@@ -99,12 +105,25 @@ export function readFrozenPanes(files: Record<string, Part> | undefined, sheetNa
       const target = targets.get(a['r:id'] ?? '')
       if (a.name && target) partByName.set(unescapeXml(a.name), target)
     }
-    return sheetNames.map((name) => {
-      const part = partByName.get(name)
-      const xml = part ? textOf(files?.[part], HEAD_BYTES) : undefined
-      return xml ? parseFrozenPane(xml) : undefined
-    })
+    return { sheets: sheetNames.map((name) => partByName.get(name)), styles }
   } catch {
     return none
   }
+}
+
+/**
+ * Frozen panes per sheet, in `sheetNames` order. `files` are SheetJS's
+ * `bookFiles` entries (only zip workbooks have `xl/workbook.xml`; anything else
+ * yields no panes).
+ */
+export function readFrozenPanes(files: Record<string, Part> | undefined, sheetNames: string[]): Array<FrozenPane | undefined> {
+  const { sheets } = workbookParts(files, sheetNames)
+  return sheets.map((part) => {
+    try {
+      const xml = part ? textOf(files?.[part], HEAD_BYTES) : undefined
+      return xml ? parseFrozenPane(xml) : undefined
+    } catch {
+      return undefined
+    }
+  })
 }

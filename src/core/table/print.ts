@@ -1,5 +1,6 @@
 import { buildMergeMaps, type TableSource } from './VirtualTable'
 import { escapeHtml } from './html'
+import type { CellTextStyle } from './VirtualTable'
 
 /** CSS for the markup produced by {@link tablePrintHtml}; included by the print frame. */
 export const PRINT_TABLE_CSS = `
@@ -9,10 +10,36 @@ export const PRINT_TABLE_CSS = `
 .odv-print-table th{background:#f0f0f0;font-weight:600}
 .odv-print-table thead{display:table-header-group}
 .odv-print-table tr{break-inside:avoid;page-break-inside:avoid}
+.odv-print-table .odv-pb{font-weight:700}
+.odv-print-table .odv-pi{font-style:italic}
+.odv-print-table .odv-pu{text-decoration:underline}
+.odv-print-table .odv-puu{text-decoration:underline double}
+.odv-print-table .odv-ps{text-decoration:line-through}
+.odv-print-table .odv-pu.odv-ps{text-decoration:underline line-through}
+.odv-print-table .odv-puu.odv-ps{text-decoration:underline line-through double}
+.odv-print-table .odv-pl{text-align:left}
+.odv-print-table .odv-pc{text-align:center}
+.odv-print-table .odv-pr{text-align:right}
 .odv-print-notice{margin:0 0 6px;font-size:11px;color:#555}
 `
 
 export { escapeHtml }
+
+/**
+ * Attributes for a cell's text style: classes for the fixed styles (defined in {@link PRINT_TABLE_CSS}),
+ * and the one arbitrary value, the colour, as a validated `#rrggbb` in a style attribute.
+ */
+function textStyleAttrs(t: CellTextStyle): string {
+  const cls: string[] = []
+  if (t.bold) cls.push('odv-pb')
+  if (t.italic) cls.push('odv-pi')
+  if (t.underline) cls.push(t.underline === 'double' ? 'odv-puu' : 'odv-pu')
+  if (t.strike) cls.push('odv-ps')
+  if (t.align) cls.push(t.align === 'left' ? 'odv-pl' : t.align === 'right' ? 'odv-pr' : 'odv-pc')
+  let out = cls.length ? ` class="${cls.join(' ')}"` : ''
+  if (t.color && /^#[0-9a-f]{6}$/i.test(t.color)) out += ` style="color:${t.color}"`
+  return out
+}
 
 /**
  * A complete, plain, HTML-escaped table of every row in `source` (not just the
@@ -46,6 +73,8 @@ export function tablePrintHtml(source: TableSource, opts: { notice?: string } = 
           const span = spanAt.get(key)
           if (span) attr = ` colspan="${span}"`
         }
+        const ts = source.getCellTextStyle?.(start + i, c)
+        if (ts) attr += textStyleAttrs(ts)
         parts.push(`<td${attr}>${escapeHtml(String(cells[c] ?? ''))}</td>`)
       }
       parts.push('</tr>')
