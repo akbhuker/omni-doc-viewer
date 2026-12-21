@@ -125,6 +125,31 @@ function cloneThumbnail(page: HTMLElement, width: number, size: { width: number;
   return wrap
 }
 
+/** Quiet time (ms) after the last change to a page before its thumbnail is made again. */
+const REFRESH_QUIET_MS = 250
+/** A page that never goes quiet (an animation) still gets its thumbnail made again this often (ms). */
+const REFRESH_MAX_WAIT_MS = 1000
+/** How many times one thumbnail is made again after its first render; a page that keeps changing is then left as it is. */
+const MAX_REFRESHES = 8
+
+/**
+ * Whether a change to a page can alter how it looks. The viewer's own writes are not the document's change: the
+ * watermark overlay (which the viewer may restyle on zoom or put back after tampering) and the page element's own
+ * attributes (paged mode toggles its `display`, the zoom sets its size).
+ */
+function changesContent(records: MutationRecord[], page: HTMLElement): boolean {
+  return records.some((r) => {
+    if (r.target === page && r.type === 'attributes') return false
+    const el = r.target instanceof Element ? r.target : r.target.parentElement
+    if (el?.closest('[data-odv-watermark]')) return false
+    if (r.type === 'childList') {
+      const nodes = [...r.addedNodes, ...r.removedNodes]
+      if (nodes.length > 0 && nodes.every((n) => n instanceof Element && n.hasAttribute('data-odv-watermark'))) return false
+    }
+    return true
+  })
+}
+
 /**
  * A lazily-rendered thumbnail strip bound to a viewer controller: one button
  * per page, rendered as it scrolls into view, highlighting and following the
@@ -142,8 +167,68 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
   let buttons: HTMLButtonElement[] = []
   let io: IntersectionObserver | undefined
   let generation = 0
+  /**
+   * For each thumbnail that is a copy of its page: what watches the page for later changes. A copy is a snapshot, and
+   * a page often is not finished when it is made (the PowerPoint engine draws a chart in a timeout after load), so a
+   * change to the page makes the copy again. Only the thumbnails that exist are watched, and nothing runs while a page
+   * is still.
+   */
+  const watchers = new Map<number, { stop(): void }>()
+
+  function unwatch(i: number): void {
+    watchers.get(i)?.stop()
+    watchers.delete(i)
+  }
+
+  function unwatchAll(): void {
+    for (const w of Array.from(watchers.values())) w.stop()
+    watchers.clear()
+  }
+
+  /** Make the copy of page `i` again when the page changes (debounced), up to {@link MAX_REFRESHES} times. */
+  function watch(i: number, page: HTMLElement): void {
+    unwatch(i)
+    if (typeof MutationObserver !== 'function') return
+    const r = result
+    let refreshes = 0
+    let quiet: ReturnType<typeof setTimeout> | undefined
+    let late: ReturnType<typeof setTimeout> | undefined
+    const stop = (): void => {
+      mo.disconnect()
+      clearTimeout(quiet)
+      clearTimeout(late)
+      if (watchers.get(i) === handle) watchers.delete(i)
+    }
+    const handle = { stop }
+    const refresh = (): void => {
+      clearTimeout(quiet)
+      clearTimeout(late)
+      quiet = late = undefined
+      const frame = buttons[i]?.querySelector<HTMLElement>('.odv-thumb-frame')
+      const old = frame?.querySelector('.odv-thumb-content')
+      if (!r || r !== result || !old) return stop()
+      try {
+        const hz = zoomOf(controller.host)
+        old.replaceWith(cloneThumbnail(page, width, naturalSize(page, referenceSize(r.pages ?? [], hz), hz)))
+      } catch {
+        /* keep the copy there is */
+      }
+      // Reading the page to copy it is not a change to it; drop what was queued meanwhile.
+      mo.takeRecords()
+      if (++refreshes >= MAX_REFRESHES) stop()
+    }
+    const mo = new MutationObserver((records) => {
+      if (!changesContent(records, page)) return
+      clearTimeout(quiet)
+      quiet = setTimeout(refresh, REFRESH_QUIET_MS)
+      late ??= setTimeout(refresh, REFRESH_MAX_WAIT_MS)
+    })
+    mo.observe(page, { subtree: true, childList: true, attributes: true, characterData: true })
+    watchers.set(i, handle)
+  }
 
   function discard(i: number): void {
+    unwatch(i)
     const frame = buttons[i]?.querySelector('.odv-thumb-frame')
     frame?.querySelector('.odv-thumb-content')?.remove()
   }
@@ -156,6 +241,7 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
     if (frame.querySelector('.odv-thumb-content')) return
     const gen = generation
     let content: HTMLElement | undefined
+    let copyOf: HTMLElement | undefined
     try {
       if (r.thumbnails) {
         const el = await r.thumbnails.render(i, { width })
@@ -167,6 +253,7 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
         const page = r.pages[i]!
         const hz = zoomOf(controller.host)
         content = cloneThumbnail(page, width, naturalSize(page, referenceSize(r.pages, hz), hz))
+        copyOf = page
       }
     } catch {
       return
@@ -174,10 +261,12 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
     if (!content || gen !== generation || r !== result) return
     frame.style.aspectRatio = ''
     frame.replaceChildren(content)
+    if (copyOf) watch(i, copyOf)
   }
 
   function build(): void {
     generation++
+    unwatchAll()
     io?.disconnect()
     io = undefined
     container.replaceChildren()
@@ -263,6 +352,7 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
     destroy() {
       unsubscribe()
       io?.disconnect()
+      unwatchAll()
       generation++
       container.replaceChildren()
       container.classList.remove('odv-thumbs')

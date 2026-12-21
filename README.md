@@ -550,7 +550,7 @@ It is styled through the CSSOM (inline, with `!important`) and the library's own
 <DocViewer source={file} pagination thumbnails={{ defaultOpen: true, width: 100 }} />
 ```
 
-Thumbnails are rendered lazily as they scroll into view and evicted when far away, so a 500-page PDF costs nothing until you open the sidebar. PDFs and TIFFs get real rasterized thumbnails (one at a time, cached); other formats show a scaled, inert copy of the page. The current page is highlighted and kept in view; clicking jumps to it. Under 560px the sidebar overlays the document. From the core: `createThumbnailStrip(controller, { container, width })`.
+Thumbnails are rendered lazily as they scroll into view and evicted when far away, so a 500-page PDF costs nothing until you open the sidebar. PDFs and TIFFs get real rasterized thumbnails (one at a time, cached); other formats show a scaled, inert copy of the page, made again (after a short quiet time) when the page changes, so a PowerPoint chart that the engine draws a moment after load shows up in its thumbnail. The current page is highlighted and kept in view; clicking jumps to it. Under 560px the sidebar overlays the document. From the core: `createThumbnailStrip(controller, { container, width })`.
 
 ### Outline sidebar
 
