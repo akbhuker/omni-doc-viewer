@@ -7,6 +7,16 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). Do not edit it by
 hand — write good commit messages instead.
 
+## [0.2.7](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.6...omni-doc-viewer-v0.2.7) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** pin emf-converter to 2.0.2 ([afb6dd8](https://github.com/akbhuker/omni-doc-viewer/commit/afb6dd825b6e1e6e946cc48caa22ad11c1cf92ad))
+* **viewer:** pdf pages no longer stay small when the zoom returns mid-redraw ([4b8862d](https://github.com/akbhuker/omni-doc-viewer/commit/4b8862d043373e55aa427928d0a2eea76ad22eb9))
+* **viewer:** thumbnails pick up content drawn after they were made ([6e92354](https://github.com/akbhuker/omni-doc-viewer/commit/6e9235445fb980326d6ecd05e548df563413d02c))
+* **xlsx:** let vite 5-7 build apps that use the spreadsheet worker ([01ffc70](https://github.com/akbhuker/omni-doc-viewer/commit/01ffc70f12b2152f8a90520b85b25f8a263bbf01))
+
 ## [0.2.6](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.5...omni-doc-viewer-v0.2.6) (2026-12-14)
 
 
