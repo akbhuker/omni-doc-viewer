@@ -15,7 +15,7 @@ export class FakeXlsxWorker {
 
   constructor(readonly url?: unknown, readonly options?: unknown) {
     FakeXlsxWorker.instances.push(this)
-    const host = createHost()
+    const host = createHost(() => import('@e965/xlsx'))
     this.scope = {
       onmessage: null,
       postMessage: (message, transfer) => {

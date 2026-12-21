@@ -1322,7 +1322,7 @@ The worker is resolved the way modern bundlers expect, from the library's own fi
 new Worker(new URL('./xlsx.worker.js', import.meta.url), { type: 'module' })
 ```
 
-**Vite, webpack 5, Parcel and Next.js** see that and emit the worker (together with SheetJS) as a hashed asset: nothing to configure. The package ships two worker files in `dist/`:
+**Vite, webpack 5, Parcel and Next.js** see that and emit the worker (together with SheetJS) as a hashed asset: nothing to configure for a production build. The package ships two worker files in `dist/`:
 
 | File | What it is |
 | --- | --- |
@@ -1331,13 +1331,42 @@ new Worker(new URL('./xlsx.worker.js', import.meta.url), { type: 'module' })
 
 Before using a worker the library waits for its hello message, so a worker that cannot load is detected (a 404, an SPA `index.html` served in its place, a blocked CSP, a bundler that left the URL alone): the render then **falls back to reading the workbook on the page's own thread** and reports an `xlsx/worker-fallback` warning whose `details.reason` says why. Nothing else changes; only a big workbook freezes the page again.
 
-If your bundler cannot resolve the worker (most often **Vite's dependency pre-bundling in dev**, which moves the library away from its worker file: add `optimizeDeps: { exclude: ['omni-doc-viewer'] }`, or use the explicit URL below), host `dist/xlsx.worker.standalone.js` yourself and point at it:
+#### Vite
 
-```tsx
-// copy node_modules/omni-doc-viewer/dist/xlsx.worker.standalone.js to your public/ folder, then:
+This was checked with a real app that installs the packed library (`pnpm pack`) and opens an `.xlsx` through both `createViewer` and `<DocViewer>` (`omni-doc-viewer/react`), in headless Chromium and Firefox (WebKit too on Vite 8). Vite versions tried: 8.4, 7.3, 6.4 and 5.4.
+
+| Setup | Vite 8 | Vite 5, 6, 7 |
+| --- | --- | --- |
+| `vite build` + `vite preview` (production) | worker | worker (needs the library release after 0.2.6, see below) |
+| `vite` dev, no configuration | **worker** | **falls back** (`xlsx/worker-fallback`) |
+| `vite` dev with `xlsx.workerSrc` (below) | worker | worker |
+| `vite` dev with `optimizeDeps.exclude: ['omni-doc-viewer']` | worker with `createViewer`; breaks `<DocViewer>` | worker with `createViewer`; `<DocViewer>` needs more config (below) |
+
+- **Vite 8: nothing to configure**, in dev or in production.
+- **Vite 5, 6 and 7 in dev** pre-bundle the library into `node_modules/.vite/deps/`, and the worker file is not copied there: the worker URL points to `.vite/deps/xlsx.worker.js`, which does not exist, so the page reads the workbook itself and warns. A production build is not affected. Fix it with the explicit URL (works with and without React):
+
+```ts
+// 1. copy node_modules/omni-doc-viewer/dist/xlsx.worker.standalone.js into your public/ folder
+// 2. point the viewer at it
 <DocViewer source={file} xlsx={{ workerSrc: '/xlsx.worker.standalone.js' }} />
 renderDocument({ container, source: file, xlsx: { workerSrc: '/xlsx.worker.standalone.js' } })
 ```
+
+  Or keep Vite from pre-bundling the library: `optimizeDeps: { exclude: ['omni-doc-viewer'] }` in `vite.config.ts`. That is enough when you use `createViewer` / `renderDocument` from `omni-doc-viewer`. With `omni-doc-viewer/react` Vite then serves React's CommonJS files as they are and the page dies with `does not provide an export named …`; on Vite 7 this config worked:
+
+```ts
+optimizeDeps: {
+  exclude: ['omni-doc-viewer'],
+  include: ['omni-doc-viewer/react > react', 'omni-doc-viewer/react > react/jsx-runtime', 'omni-doc-viewer/react > react-dom'],
+},
+```
+
+  The `workerSrc` way is shorter for React apps. Do not add `exclude` on Vite 8: it is not needed there, and with the React entry it breaks the page unless you also add the `include` lines (not tried on Vite 8).
+- **Vite 5, 6 and 7 production builds** need the library release after 0.2.6. Up to 0.2.6 the worker contained a dynamic `import()`, and these Vite versions build workers as IIFE, which cannot be split into chunks, so `vite build` stopped with `Invalid value "iife" for option "worker.format"` (workaround on 0.2.6: `worker: { format: 'es' }` in `vite.config.ts`).
+
+#### Any other bundler that cannot resolve the worker
+
+Host `dist/xlsx.worker.standalone.js` yourself (copy it into your `public/` folder) and set `xlsx.workerSrc` exactly as in the Vite example above.
 
 Other things to know:
 

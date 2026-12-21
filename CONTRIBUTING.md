@@ -377,6 +377,13 @@ pnpm build
 pnpm exec vitest run --project browser test/browser/xlsx-worker.dist.test.ts   # skipped when dist/ is missing
 ```
 
+That test runs inside this repo, where Vite does not pre-bundle the library, so it cannot see how a
+consumer's app behaves. If you touched how the worker is built or found (`tsup.config.ts`,
+`engine.ts`, `xlsx.worker.ts`), also try it the way a user would: `pnpm pack`, install the `.tgz`
+into a throw-away Vite app (outside this repo), open an `.xlsx` with `createViewer` and watch for the
+`xlsx/worker-fallback` warning, in `vite` (dev) and in `vite build` + `vite preview`. Do it on Vite 8
+and on an older one (for example 7): they behave differently (see README → *The spreadsheet worker*).
+
 CI runs exactly these on every pull request (on Node 22 and 24), plus a
 production-dependency security audit (`pnpm audit --prod --audit-level=high`).
 

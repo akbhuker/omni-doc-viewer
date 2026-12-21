@@ -149,7 +149,7 @@ describe('xlsx engine: calls', () => {
 
 describe('xlsx host: packed row chunks', () => {
   it('packs rows into one string with offsets, 1-based cell descriptors and link targets', async () => {
-    const { api } = createHost()
+    const { api } = createHost(() => import('@e965/xlsx'))
     const bytes = makeWorkbook([{ name: 'S', rows: [['a', 'b', 3], ['', 'x y', true]], links: { A1: 'https://x.test' } }])
     await api.open(open(bytes))
     const layout = await api.layout(0)
@@ -172,14 +172,14 @@ describe('xlsx host: packed row chunks', () => {
   })
 
   it('never lets a cell carry the cell separator (legacy formats can)', async () => {
-    const { api } = createHost()
+    const { api } = createHost(() => import('@e965/xlsx'))
     await api.open(open(makeWorkbook([{ name: 'S', rows: [[`a${CELL_SEP}b`, 'c']] }])))
     const chunk = await api.rows(0, 0)
     expect(chunk.text.split(CELL_SEP)).toEqual(['a b', 'c'])
   })
 
   it('chunks long sheets: every chunk but the last holds chunkRows rows, and chunks past the end are empty', async () => {
-    const { api } = createHost()
+    const { api } = createHost(() => import('@e965/xlsx'))
     const rows = Array.from({ length: 2500 }, (_, r) => [r])
     await api.open({ ...open(makeWorkbook([{ name: 'S', rows }])), maxRows: 5000 })
     const { chunkRows, rowCount } = await api.layout(0)
@@ -191,7 +191,7 @@ describe('xlsx host: packed row chunks', () => {
   })
 
   it('scan finds matches over all sheets, can be capped, and a cancelled scan returns nothing', async () => {
-    const { api } = createHost()
+    const { api } = createHost(() => import('@e965/xlsx'))
     await api.open(open(makeWorkbook([{ name: 'A', rows: [['apple', 'fig']] }, { name: 'B', rows: [['an Apple']] }])))
     expect((await api.scan(1, 'apple', {}, 100)).map((m) => [m.sheet, m.row, m.col])).toEqual([[0, 0, 0], [1, 0, 0]])
     expect(await api.scan(2, 'apple', {}, 1)).toHaveLength(1)
