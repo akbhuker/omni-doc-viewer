@@ -135,22 +135,29 @@ export function createViewer(options: ViewerOptions): ViewerController {
   function scheduleRescale(): void {
     if (!result?.setScale) return
     if (rescaleTimer) clearTimeout(rescaleTimer)
-    const run = ++rescaleRun
     rescaleTimer = setTimeout(async () => {
       rescaleTimer = undefined
       const target = state().zoom
       if (!result?.setScale || target === nativeZoom) return
+      const forResult = result
+      const started = ++rescaleRun
       // The page boxes change size as soon as the renderer starts: keep the watermark in step.
       watermark.setScale(target)
       try {
         await result.setScale(+(baseScale() * target).toFixed(2))
       } catch {
-        watermark.setScale(nativeZoom)
+        // A newer raster (or another document) owns the watermark scale now.
+        if (!destroyed && result === forResult && started === rescaleRun) watermark.setScale(nativeZoom)
         return
       }
-      if (run !== rescaleRun || destroyed) return
+      // Another document replaced this one, or a newer raster started (and will report its own zoom): nothing to record.
+      if (destroyed || result !== forResult || started !== rescaleRun) return
       nativeZoom = target
       applyZoom()
+      // The zoom moved on while this raster was in flight. Its own timer may already have fired and found nothing
+      // to do (it compares against `nativeZoom`, which was still the old value), so ask again, or the pages would
+      // stay at the in-between size.
+      if (state().zoom !== nativeZoom) scheduleRescale()
     }, RESCALE_DEBOUNCE_MS)
   }
 
