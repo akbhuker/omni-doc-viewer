@@ -116,9 +116,11 @@ describe('fullscreen layout', () => {
       expect(el.querySelector('[aria-label="Fullscreen"]')).toBeNull()
       return
     }
-    // Fullscreen needs a user gesture: click the real toolbar button.
+    // Fullscreen needs a user gesture: click the real toolbar button. The button appears when React re-renders with the
+    // loaded status, a moment after the controller reports it: wait for it rather than racing that render.
+    await until(() => el.querySelector('[aria-label="Fullscreen"]') !== null)
     const { userEvent } = await import('vitest/browser')
-    await userEvent.click(el.querySelector('[aria-label="Fullscreen"]')!)
+    await userEvent.click(el.querySelector<HTMLElement>('[aria-label="Fullscreen"]')!)
     await until(() => document.fullscreenElement === el)
     await until(() => el.querySelector('[aria-label="Exit fullscreen"]') !== null)
     const r = el.getBoundingClientRect()
