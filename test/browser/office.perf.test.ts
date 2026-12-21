@@ -337,20 +337,18 @@ describe('PPTX: 200 slides with images and charts', () => {
   it('thumbnails of far slides carry their content', async () => {
     const { aside } = mount('paged', true)
     await viewer!.load(pptxUrl)
-    // The engine draws the charts in timeouts after load, and a thumbnail is a clone of the slide as it is when the
-    // thumbnail is made. Firefox takes longer to get there than Chromium, so wait for the original's chart first.
-    const far = viewer!.getResult()!.pages![199]!
-    await until(() => far.querySelectorAll('[_echarts_instance_] svg path').length > 3)
+    // The engine draws the charts in timeouts after load, so the thumbnail may be made before the chart exists (it
+    // certainly is in Firefox); the strip makes it again when the slide changes, so no waiting for the slide here.
     const strip = createThumbnailStrip(viewer!, { container: aside!, width: 120 })
     viewer!.goToPage(200)
     const sel = '.odv-thumb[data-odv-page="200"] .odv-thumb-content'
     await until(() => aside!.querySelector(sel) !== null)
-    const thumb = aside!.querySelector(sel)!
-    expect(thumb.textContent).toContain('Slide 200')
-    const img = thumb.querySelector('img')!
+    expect(aside!.querySelector(sel)!.textContent).toContain('Slide 200')
+    // The copy is replaced by a newer one while the slide changes: look it up again each time.
+    await until(() => (aside!.querySelector(sel)?.querySelectorAll('[_echarts_instance_] svg path').length ?? 0) > 3)
+    const img = aside!.querySelector(sel)!.querySelector('img')!
     await until(() => img.complete)
     expect(img.naturalWidth).toBeGreaterThan(0)
-    expect(thumb.querySelectorAll('[_echarts_instance_] svg path').length).toBeGreaterThan(3)
     strip.destroy()
   })
 
