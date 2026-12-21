@@ -294,6 +294,104 @@ describe('createViewer — crisp zoom via result.setScale', () => {
   })
 })
 
+describe('createViewer — zoom changing while a re-raster is in flight', () => {
+  /** A renderer whose `setScale` finishes only when the test says so. */
+  function slowRescale() {
+    const calls: { scale: number; finish: () => void }[] = []
+    const setScale = vi.fn(
+      (scale: number) =>
+        new Promise<void>((resolve) => {
+          calls.push({ scale, finish: resolve })
+        }),
+    )
+    fake.impl.mockImplementationOnce(async (options) => {
+      const r = await fake.impl.getMockImplementation()!(options)
+      return { ...r, setScale }
+    })
+    return { calls, setScale }
+  }
+
+  it('returning to the zoom the pages came from still ends at that zoom (not stuck at the in-between raster)', async () => {
+    vi.useFakeTimers()
+    try {
+      const { host, scroller } = mount()
+      const { calls, setScale } = slowRescale()
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true, pdf: { scale: 1.5 } })
+      await viewer.load(bytes, { type: 'pdf' })
+
+      viewer.setZoom(0.6)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(calls.map((c) => c.scale)).toEqual([0.9]) // the shrink raster starts and stays in flight
+      // The zoom comes back to where the pages were natively rasterized: its own timer finds nothing to do.
+      viewer.setZoom(1)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(setScale).toHaveBeenCalledTimes(1)
+
+      calls[0]!.finish()
+      await vi.advanceTimersByTimeAsync(200)
+      // The shrink raster is not what the zoom asks for any more: another one at 100% follows.
+      expect(calls.map((c) => c.scale)).toEqual([0.9, 1.5])
+      calls[1]!.finish()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(viewer.getState().zoom).toBe(1)
+      expect(host.style.getPropertyValue('zoom')).toBe('1')
+      expect(setScale).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('overlapping rasters: only the newest one is recorded, whichever finishes last', async () => {
+    vi.useFakeTimers()
+    try {
+      const { host, scroller } = mount()
+      const { calls } = slowRescale()
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true, pdf: { scale: 1.5 } })
+      await viewer.load(bytes, { type: 'pdf' })
+
+      viewer.setZoom(0.6)
+      await vi.advanceTimersByTimeAsync(200)
+      viewer.setZoom(2)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(calls.map((c) => c.scale)).toEqual([0.9, 3])
+
+      // The newer raster lands first, the older one afterwards: it must not move the bookkeeping back to 0.6.
+      calls[1]!.finish()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(host.style.getPropertyValue('zoom')).toBe('1')
+      calls[0]!.finish()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(host.style.getPropertyValue('zoom')).toBe('1')
+      expect(calls).toHaveLength(2) // nothing re-asked: the pages are where the zoom is
+      expect(viewer.getState().zoom).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a raster finishing after another document replaced the page is ignored', async () => {
+    vi.useFakeTimers()
+    try {
+      const { host, scroller } = mount()
+      const { calls } = slowRescale()
+      viewer = createViewer({ host, scrollElement: scroller, pagination: true, pdf: { scale: 1.5 } })
+      await viewer.load(bytes, { type: 'pdf' })
+      viewer.setZoom(0.6)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(calls).toHaveLength(1)
+
+      viewer.setZoom(1)
+      await viewer.load(bytes, { type: 'pdf' }) // a document with no setScale of its own
+      calls[0]!.finish()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(calls).toHaveLength(1)
+      expect(host.style.getPropertyValue('zoom')).toBe('1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('createViewer — search', () => {
   it('drives the renderer search provider and navigates to the active match', async () => {
     const { host, scroller } = mount()
