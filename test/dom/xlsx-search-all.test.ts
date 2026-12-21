@@ -84,7 +84,7 @@ describe('xlsx: search across all sheets', () => {
     expect(fast.total).toBe(1)
     expect((await slow).total).toBe(0) // abandoned
     result.destroy()
-  })
+  }, 60_000)
 
   it('caps the total at MAX_SEARCH_MATCHES', async () => {
     expect(MAX_SEARCH_MATCHES).toBe(10_000)

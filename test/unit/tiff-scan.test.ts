@@ -145,22 +145,43 @@ describe('scanTiff', () => {
       return out
     }
 
+    /** Count the 32-bit reads `fn` makes. Work done is load-independent, unlike the time it takes. */
+    function countU32Reads(fn: () => void): number {
+      const orig = DataView.prototype.getUint32
+      let n = 0
+      DataView.prototype.getUint32 = function (this: DataView, ...a: Parameters<DataView['getUint32']>) {
+        n++
+        return orig.apply(this, a)
+      }
+      try {
+        fn()
+      } finally {
+        DataView.prototype.getUint32 = orig
+      }
+      return n
+    }
+
     it('fails once the values read across all IFDs pass the budget (each tag is individually under its cap)', () => {
       // 6 pages x 2M LONGs (8 MB each, disjoint regions): every tag is allowed, the sum is not.
       const start = 1_000_000
       const bytes = withBigArrays(6, 2_000_000, start + 6 * 8_000_000, (i) => start + i * 8_000_000)
-      const t0 = performance.now()
-      expect(codeOf(() => scanTiff(bytes))).toBe('TIFF_INVALID')
-      expect(performance.now() - t0).toBeLessThan(3000)
-    })
+      let code: string | undefined
+      const reads = countU32Reads(() => { code = codeOf(() => scanTiff(bytes)) })
+      expect(code).toBe('TIFF_INVALID')
+      // The 32 MB budget admits four 8 MB arrays (8M reads) and stops before reading the fifth; reading all six would take 12M.
+      expect(reads).toBeLessThan(8_100_000)
+      expect(reads).toBeGreaterThan(1_000_000) // the count really sees the scan's reads (not 0 because it reads another way)
+    }, 60_000)
 
     it('rejects value ranges that overlap ones already read', () => {
       // 50 pages all pointing their 12 MB array at the same bytes: cheap for the attacker, not for us.
       const bytes = withBigArrays(50, 3_000_000, 14_000_000, () => 1_000_000)
-      const t0 = performance.now()
-      expect(codeOf(() => scanTiff(bytes))).toBe('TIFF_INVALID')
-      expect(performance.now() - t0).toBeLessThan(2000)
-    })
+      let code: string | undefined
+      const reads = countU32Reads(() => { code = codeOf(() => scanTiff(bytes)) })
+      expect(code).toBe('TIFF_INVALID')
+      expect(reads).toBeLessThan(3_100_000) // stops at the second array; reading all 50 would take 150M
+      expect(reads).toBeGreaterThan(1_000_000) // the count really sees the scan's reads (not 0 because it reads another way)
+    }, 60_000)
 
     it('rejects IFDs that overlap each other', () => {
       const t = makeTiff([{ width: 4, height: 4 }, { width: 4, height: 4 }])

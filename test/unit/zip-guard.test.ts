@@ -114,10 +114,10 @@ for (const inflater of ['native', 'js'] as const) {
       expect(await check(bytes, undefined, { maxEntries: 30 })).toBeTruthy()
     })
 
-    it('refuses more than 20 000 entries by default', async () => {
+    it('refuses more than 20 000 entries by default', { timeout: 60_000 }, async () => {
       const files: Record<string, string> = {}
       for (let i = 0; i < 20_001; i++) files[`f${i}`] = ''
-      const e = await refusal(check(await build(files)))
+      const e = await refusal(check(await build(files, 'STORE')))
       expect(e?.code).toBe('ARCHIVE_TOO_LARGE')
       expect(e?.details).toMatchObject({ reason: 'entries', limit: 20_000 })
     })
