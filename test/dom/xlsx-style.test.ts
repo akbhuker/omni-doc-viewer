@@ -108,13 +108,16 @@ describe('xlsx: cell formatting', () => {
     result.destroy()
   })
 
-  it('stays fast on 100k rows: building the sheet and rendering windows', async () => {
-    const rows = Array.from({ length: 100_000 }, (_, r) => [`row ${r}`, r, r * 2])
+  // Wall-clock bounds flake on a busy machine, so this compares a 100k-row sheet against a 10k-row one measured
+  // in the same test: opening should scale about linearly (10x) and a window render should not depend on the
+  // row count at all. A quadratic open (~100x) or a render that walks every row (~10x) trips the ratios.
+  async function timeBigSheet(n: number) {
+    const rows = Array.from({ length: n }, (_, r) => [`row ${r}`, r, r * 2])
     const plain = makeWorkbook([{ name: 'Big', rows }])
     const bytes = await patchXlsx(plain, {
       fills: ['<patternFill patternType="solid"><fgColor rgb="FF99CCFF"/></patternFill>'],
       xfs: ['fillId="2"'],
-      cellXf: { Big: Object.fromEntries(Array.from({ length: 100_000 }, (_, r) => [`A${r + 1}`, 1])) },
+      cellXf: { Big: Object.fromEntries(Array.from({ length: n }, (_, r) => [`A${r + 1}`, 1])) },
     })
     const container = mount()
     const t0 = performance.now()
@@ -123,15 +126,24 @@ describe('xlsx: cell formatting', () => {
     const scroller = container.querySelector<HTMLElement>('.odv-table')!
     const t1 = performance.now()
     for (let i = 1; i <= 30; i++) {
-      Object.defineProperty(scroller, 'scrollTop', { value: i * 28 * 3000, configurable: true })
+      Object.defineProperty(scroller, 'scrollTop', { value: i * 28 * (n / 33), configurable: true })
       scroller.dispatchEvent(new Event('scroll'))
       await new Promise((r) => requestAnimationFrame(() => r(null)))
     }
     const scrolled = performance.now() - t1
     // Rows far down arrive from the engine a moment after the scroll jumped there (blank until then).
-    await vi.waitFor(() => expect(container.querySelector<HTMLElement>('tbody tr[data-row] td[data-col="0"]')!.style.backgroundColor).not.toBe(''), { timeout: 15_000 }) // styled
-    console.log(`[perf] open 100k styled rows: ${opened.toFixed(0)} ms; 30 window renders: ${scrolled.toFixed(0)} ms`)
-    expect(scrolled).toBeLessThan(3000)
+    await vi.waitFor(() => expect(container.querySelector<HTMLElement>('tbody tr[data-row] td[data-col="0"]')!.style.backgroundColor).not.toBe(''), { timeout: 30_000 }) // styled
     result.destroy()
-  }, 60_000)
+    return { opened, scrolled }
+  }
+
+  it('stays fast on 100k rows: building the sheet and rendering windows', async () => {
+    const small = await timeBigSheet(10_000)
+    const big = await timeBigSheet(100_000)
+    const openRatio = big.opened / small.opened
+    const scrollRatio = big.scrolled / Math.max(small.scrolled, 50)
+    console.log(`[perf] open 10k/100k styled rows: ${small.opened.toFixed(0)}/${big.opened.toFixed(0)} ms (x${openRatio.toFixed(1)}); 30 window renders: ${small.scrolled.toFixed(0)}/${big.scrolled.toFixed(0)} ms (x${scrollRatio.toFixed(1)})`)
+    expect(openRatio).toBeLessThan(40) // linear is ~10, quadratic ~100
+    expect(scrollRatio).toBeLessThan(6) // windowed rendering is ~1, walking every row ~10
+  }, 120_000)
 })
