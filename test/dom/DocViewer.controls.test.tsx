@@ -19,6 +19,9 @@ async function renderLoaded(props: Partial<Parameters<typeof DocViewer>[0]> = {}
   const ref = createRef<ViewerHandle>()
   const view = render(<DocViewer ref={ref} source={bytes} type="pdf" pagination {...props} />)
   await waitFor(() => expect(ref.current?.getState().status).toBe('loaded'))
+  // The controller reports `loaded` a moment before React renders it (the toolbar's Search, Fullscreen and so on
+  // appear in that render): let React finish it, so a test never races the toolbar.
+  await act(async () => {})
   const stage = view.container.querySelector('.odv-pg-stage') as HTMLElement
   return { ref, stage, ...view }
 }
@@ -311,7 +314,7 @@ describe('search toggles in <DocViewer>', () => {
       return { ...r, search: provider }
     })
     const { ref } = await renderLoaded()
-    fireEvent.click(screen.getByLabelText('Search'))
+    fireEvent.click(await screen.findByLabelText('Search'))
     const input = (await screen.findByRole('searchbox')) as HTMLInputElement
     fireEvent.change(input, { target: { value: 'Fox' } })
     await waitFor(() => expect(provider.search).toHaveBeenCalledWith('Fox', { caseSensitive: false, wholeWord: false }))
