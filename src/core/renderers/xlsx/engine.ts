@@ -130,7 +130,7 @@ function startWorker(o: EngineOptions): Promise<Engine | { reason: string }> {
 /** The engine on the page's own thread. Every call waits for a macrotask first, so a long run of calls never starves the page. */
 async function startOnPage(): Promise<Engine> {
   const { createHost } = await import('./host')
-  const { api } = createHost()
+  const { api } = createHost(() => import('@e965/xlsx'))
   let live = true
   return {
     mode: 'main',

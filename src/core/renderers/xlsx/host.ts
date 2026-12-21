@@ -310,12 +310,13 @@ function createModel(XLSX: any, ws: any, maxRows: number, showHidden: boolean, c
   return { layout, getRows, chunk, locate }
 }
 
-/** Where `@e965/xlsx` loads from; a worker that cannot load it says so in its hello and the page falls back. */
-export function loadXlsx(): Promise<any> {
-  return import('@e965/xlsx')
-}
-
-export function createHost(): { api: HostApi; preload(): Promise<void> } {
+/**
+ * `load` hands the host SheetJS. The page passes a dynamic import (SheetJS is code-split and only fetched for
+ * spreadsheets); the worker passes the module it imports statically, so `xlsx.worker.js` is one self-contained
+ * chunk: a dynamic import inside it would make Vite 5-7 refuse to build it (it builds workers as an IIFE, which
+ * cannot be code-split). Keep every `import('@e965/xlsx')` out of this file for that reason.
+ */
+export function createHost(load: () => Promise<any>): { api: HostApi; preload(): Promise<void> } {
   let XLSX: any
   let shown: SheetInfo[] = []
   let maxRows = 0
@@ -343,7 +344,7 @@ export function createHost(): { api: HostApi; preload(): Promise<void> } {
     async open({ bytes, limits, maxRows: cap, showHiddenSheets, showHiddenCells }) {
       // The archive check inflates every part to count it, which takes a while on a big file: here, not on the page.
       await assertArchiveSafe(bytes, 'xlsx', limits)
-      XLSX ??= await loadXlsx()
+      XLSX ??= await load()
       assertOdsSize(XLSX, bytes)
       maxRows = cap
       showHidden = showHiddenCells
@@ -423,5 +424,5 @@ export function createHost(): { api: HostApi; preload(): Promise<void> } {
       cancelled.add(id)
     },
   }
-  return { api, preload: async () => void (XLSX ??= await loadXlsx()) }
+  return { api, preload: async () => void (XLSX ??= await load()) }
 }
