@@ -62,24 +62,41 @@ const small = () => makeWorkbook([{ name: 'One', rows: [['apple', 1], ['pear', 2
 describe('responsiveness while a big workbook opens', () => {
   // 60 000 x 20 cells: about 7.5 MB of .xlsx that SheetJS needs seconds to read.
   let big: Uint8Array
+  /**
+   * Opens the big workbook and watches the page's main thread while it does.
+   *  - `longestTask`: Chromium only (Firefox and WebKit do not implement long tasks): the longest main-thread task,
+   *    the direct measure of "the main thread was blocked".
+   *  - `longestBeat`: the longest wait of a 5 ms timer, which a blocked main thread delays but a merely busy machine
+   *    delays far less than it delays frames; it is the probe every engine is held to.
+   *  - `longestFrame`: the longest gap between animation frames; logged, and only a loose sanity bound, because a
+   *    starved CI runner (2 vCPUs with a busy worker thread) stops producing frames without the page being blocked.
+   */
   const measure = async (xlsx: { worker: boolean }) => {
     big ??= await makeBigWorkbook({ rows: 60_000, cols: 20 })
     await open(small(), xlsx) // load the renderer's code (and start the worker script once) outside the measurement
     await new Promise((r) => setTimeout(r, 1500)) // let the garbage of building the file go first
-    // Long-task entries exist in Chromium only (Firefox and WebKit do not implement them), so the frame probe below is
-    // what every engine is held to; the long-task numbers are an extra check where the engine reports them.
     const longTasks: number[] = []
     const hasLongTasks = PerformanceObserver.supportedEntryTypes?.includes('longtask') ?? false
     const observer = new PerformanceObserver((list) => list.getEntries().forEach((e) => longTasks.push(e.duration)))
     if (hasLongTasks) observer.observe({ entryTypes: ['longtask'] })
-    // A frame probe: how long the page went without painting.
-    let last = performance.now()
-    let worstGap = 0
     let probing = true
+    // A heartbeat: how long the main thread went without running a timer that was due after 5 ms.
+    let lastBeat = performance.now()
+    let longestBeat = 0
+    const beat = (): void => {
+      const now = performance.now()
+      longestBeat = Math.max(longestBeat, now - lastBeat)
+      lastBeat = now
+      if (probing) setTimeout(beat, 5)
+    }
+    setTimeout(beat, 5)
+    // A frame probe: how long the page went without painting.
+    let lastFrame = performance.now()
+    let longestFrame = 0
     const tick = (): void => {
       const now = performance.now()
-      worstGap = Math.max(worstGap, now - last)
-      last = now
+      longestFrame = Math.max(longestFrame, now - lastFrame)
+      lastFrame = now
       if (probing) requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
@@ -89,24 +106,34 @@ describe('responsiveness while a big workbook opens', () => {
     await new Promise((r) => setTimeout(r, 300))
     probing = false
     observer.disconnect()
-    const worst = Math.max(0, ...longTasks)
-    console.log(`[perf] 60k x 20 workbook, worker: ${xlsx.worker}: opened in ${opened.toFixed(0)} ms, longest task ${hasLongTasks ? worst.toFixed(0) : 'n/a'} ms, longest frame gap ${worstGap.toFixed(0)} ms`)
-    return { container, result, opened, worst, worstGap, hasLongTasks }
+    const longestTask = hasLongTasks ? Math.max(0, ...longTasks) : undefined
+    console.log(
+      `[perf] 60k x 20 workbook, worker: ${xlsx.worker}: opened in ${opened.toFixed(0)} ms, longest task ${longestTask === undefined ? 'n/a' : longestTask.toFixed(0)} ms, ` +
+        `longest timer gap ${longestBeat.toFixed(0)} ms, longest frame gap ${longestFrame.toFixed(0)} ms`,
+    )
+    return { container, result, opened, longestTask, longestBeat, longestFrame }
   }
 
-  it('in a worker: the page never stalls (on an idle machine no task passes 50 ms; the bound here leaves room for other test files sharing the browser)', async () => {
-    const { container, worst, worstGap, hasLongTasks } = await measure({ worker: true })
-    expect(container.querySelector('tbody tr[data-row="0"]')?.textContent).toContain('Item')
-    // Reading on the page blocks it for the whole parse (seconds, see the control below).
-    if (hasLongTasks) expect(worst).toBeLessThan(250)
-    expect(worstGap).toBeLessThan(400)
-  }, 120_000)
+  it('in a worker the page is never blocked; reading on the page blocks it for seconds (measured in the same run)', async () => {
+    const withWorker = await measure({ worker: true })
+    expect(withWorker.container.querySelector('tbody tr[data-row="0"]')?.textContent).toContain('Item')
+    withWorker.result.destroy() // one big workbook at a time: the control below must not compete with this one's memory
+    // The control: the same file read on the page itself. It proves the probes can see a blocked page at all, and gives
+    // this machine's own scale for "blocked": a slow runner makes the control longer, never the worker's numbers a verdict.
+    const onPage = await measure({ worker: false })
+    expect(onPage.longestBeat, 'the heartbeat sees the page blocked while it reads').toBeGreaterThan(1000)
+    if (onPage.longestTask !== undefined) expect(onPage.longestTask).toBeGreaterThan(1000)
 
-  it('without one (control): the page is blocked for the whole read, so the probe really sees it', async () => {
-    const { worst, worstGap, hasLongTasks } = await measure({ worker: false })
-    expect(worstGap).toBeGreaterThan(1000)
-    if (hasLongTasks) expect(worst).toBeGreaterThan(1000)
-  }, 120_000)
+    // Chromium: the exact proof. On an idle machine no task passes 50 ms; the bound leaves room for other work.
+    if (withWorker.longestTask !== undefined) expect(withWorker.longestTask, 'longest main-thread task with the worker').toBeLessThan(250)
+    // Frames are only compared with the control, never with a fixed time: a starved runner stops producing frames
+    // without the page being blocked, and then the control starves just the same.
+    expect(withWorker.longestFrame, 'frame gap with the worker, vs. the page-side read').toBeLessThan(onPage.longestFrame / 3)
+    // Every engine: the page's own timers keep running at a small fraction of what a blocked page loses, and in
+    // absolute terms stay far below the seconds a page-side read takes.
+    expect(withWorker.longestBeat, 'longest timer gap with the worker').toBeLessThan(500)
+    expect(withWorker.longestBeat, 'timer gap with the worker, vs. the page-side read').toBeLessThan(onPage.longestBeat / 5)
+  }, 180_000)
 
   it('keeps scrolling smooth: far rows show up while the rest streams in', async () => {
     big ??= await makeBigWorkbook({ rows: 60_000, cols: 20 })

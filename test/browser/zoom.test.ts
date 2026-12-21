@@ -64,6 +64,20 @@ const FORMATS: Fmt[] = [
 const pageEl = (host: HTMLElement, sel: string): HTMLElement => host.querySelector<HTMLElement>(sel)!
 const widthOf = (el: HTMLElement): number => el.getBoundingClientRect().width
 
+/** Waits until the element's width has not changed for a moment (a first render may still be landing). */
+async function stableWidth(el: HTMLElement, quietMs = 300): Promise<void> {
+  let last = -1
+  let since = performance.now()
+  await until(() => {
+    const w = widthOf(el)
+    if (w !== last) {
+      last = w
+      since = performance.now()
+    }
+    return w > 0 && performance.now() - since >= quietMs
+  }, 'the page width to be stable')
+}
+
 /** Wait until the CSS-zoom compensation (after a native re-raster) has settled. */
 async function settled(host: HTMLElement): Promise<void> {
   await until(() => host.style.getPropertyValue('zoom') === '1' || host.style.getPropertyValue('zoom') === '', 'rescale to settle')
@@ -218,20 +232,23 @@ describe.each(FORMATS)('fit stays fitted as the viewer resizes: $name', ({ url, 
     viewer = createViewer({ host, scrollElement: stage, pagination: true, initialZoom: 'auto' })
     await viewer.load(url)
     const page = pageEl(host, selector)
-    await settle(600)
+    await stableWidth(page)
     const base = widthOf(page)
     expect(viewer.getState().zoom).toBe(1)
     expect(base).toBeGreaterThan(300)
 
+    // Each step waits for the page to reach the size the zoom asks for (a re-raster lands some time after the zoom
+    // changes, longer on a loaded machine), then asserts it; the bounds themselves are unchanged.
     stage.style.width = '600px'
     await until(() => viewer!.getState().zoom < 1, `${name} to shrink`)
-    await settle(600)
+    await until(() => widthOf(page) <= (600 - 36) * 1.02, `${name} page to fit 600 px`)
     expect(widthOf(page)).toBeLessThanOrEqual((600 - 36) * 1.02)
     expect(stage.scrollWidth).toBeLessThanOrEqual(stage.clientWidth)
 
     stage.style.width = '1100px'
     await until(() => viewer!.getState().zoom === 1, `${name} to return to 1`)
-    await settle(600)
+    await until(() => Math.abs(widthOf(page) / base - 1) < 0.03, `${name} page back at 100%`)
+    await stableWidth(page) // and it stays there: no late raster moves it again
     expect(Math.abs(widthOf(page) / base - 1)).toBeLessThan(0.03)
   })
 
@@ -247,6 +264,38 @@ describe.each(FORMATS)('fit stays fitted as the viewer resizes: $name', ({ url, 
     stage.style.width = '1100px'
     await settle(400)
     expect(viewer.getState().zoom).toBe(1.5)
+  })
+})
+
+describe('zoom changing while a PDF re-raster is in flight', () => {
+  it('returning to 100% at the very moment the shrink re-raster starts still ends at 100%', async () => {
+    const { stage, host } = mount(1100)
+    viewer = createViewer({ host, scrollElement: stage, pagination: true, initialZoom: 1 })
+    await viewer.load(pdfUrl)
+    const page = pageEl(host, '.odv-pdf-page')
+    await settle()
+    const base = widthOf(page)
+    const inlineWidth = page.style.width
+
+    // The renderer resizes every page box the moment a re-raster starts (the render itself is still to come):
+    // zoom back to 100% right then, deterministically inside the window where it is in flight.
+    let started = false
+    const watch = new MutationObserver(() => {
+      if (started || page.style.width === inlineWidth) return
+      started = true
+      viewer!.setZoom(1)
+    })
+    watch.observe(page, { attributes: true, attributeFilter: ['style'] })
+    viewer.setZoom(0.6)
+    await until(() => started, 'the 60% re-raster to start')
+    watch.disconnect()
+    expect(viewer.getState().zoom).toBe(1)
+
+    // Whatever order things finish in, the page has to come back to the size the zoom says.
+    await until(() => Math.abs(widthOf(page) / base - 1) < 0.03, 'the page back at 100%', 10_000)
+    await settled(host)
+    expect(Math.abs(widthOf(page) / base - 1)).toBeLessThan(0.03)
+    expect(viewer.getState().zoom).toBe(1)
   })
 })
 
