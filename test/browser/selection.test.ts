@@ -22,7 +22,7 @@ afterEach(() => {
 })
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-async function until(cond: () => boolean, what = 'condition', timeout = 15_000): Promise<void> {
+async function until(cond: () => boolean, what = 'condition', timeout = 60_000): Promise<void> {
   const start = performance.now()
   while (!cond()) {
     if (performance.now() - start > timeout) throw new Error(`timeout waiting for ${what}`)
@@ -125,8 +125,13 @@ describe('selection (real browser)', () => {
     const oldLayer = host.querySelector('.textLayer')
     await until(() => (host.querySelector('canvas')?.width ?? 0) > 1500 && host.querySelector('.textLayer') !== oldLayer, 'rescale')
     same(base, selectFirstTwo())
+    // Zooming out: wait for the re-raster to land (a fresh text layer at the small canvas), not for a fixed time. Until
+    // it lands the old layer is still on screen, scaled by CSS, and WebKit lays its small text out wider (the first
+    // rect is 0.40 of the page instead of 0.29) for as long as the re-raster takes: ~150 ms on a quiet machine, over a
+    // second on a busy one.
+    const zoomedLayer = host.querySelector('.textLayer')
     v.setZoom(0.6)
-    await sleep(600)
+    await until(() => (host.querySelector('canvas')?.width ?? Infinity) < 700 && host.querySelector('.textLayer') !== zoomedLayer, 'rescale down')
     same(base, selectFirstTwo())
   })
 

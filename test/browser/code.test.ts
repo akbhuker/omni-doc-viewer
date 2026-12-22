@@ -40,9 +40,18 @@ afterEach(() => {
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
 const lines = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i + 1)).join('\n')
 
+/**
+ * The upper limit for a timing check: `floor` ms on a quiet machine (a generous safety net), or `factor` times the
+ * control, whichever is larger. The control is the same work on a fraction of the text, timed in the same test, so a
+ * busy machine slows both and the limit moves with it; a slowdown that grows with the size of the text (the thing these
+ * tests guard against) still fails, because it stays out of proportion to the control.
+ */
+const limit = (floor: number, control: { ms: number }, factor: number): number => Math.max(floor, control.ms * factor)
+
 describe('code view: performance', () => {
   it('renders 100 000 lines fast with a few hundred nodes', async () => {
     const text = sample(100_000)
+    const control = await timed(sample(5_000), 'control.js') // 1/20 of the text, plain too
     const { host } = mount()
     const t0 = performance.now()
     result = await renderDocument({ container: host, source: new File([text], 'big.js') })
@@ -53,8 +62,8 @@ describe('code view: performance', () => {
     console.log(`PERF 100k-line js (${text.length} chars, plain: over the highlight cap): ${ms.toFixed(0)} ms, ${nodes} elements`)
     expect(nodes).toBeLessThan(1500)
     // The element count is what keeps this fast; time only guards against a pathological regression
-    // (about 100 ms idle, but the browser suite runs files in parallel on a shared machine).
-    expect(ms).toBeLessThan(10_000)
+    // (about 100 ms idle). 20 times the text may cost 60 times the control (it is linear, plus layout), never more.
+    expect(ms, `100k lines vs. 5k lines (${control.ms.toFixed(0)} ms)`).toBeLessThan(limit(10_000, control, 60))
     // Total height is exact: 100k lines of 21px plus the 32px padding.
     const pre = host.querySelector('.odv-code') as HTMLElement
     expect(Math.abs(pre.scrollHeight - (100_000 * 21 + 32))).toBeLessThanOrEqual(2)
@@ -63,7 +72,8 @@ describe('code view: performance', () => {
   // Measured in Chrome on an idle machine (highlight + render + first layout): JS ~0.9 us per character, pretty-printed
   // JSON ~1.2 us, so the 300 000 default cap costs ~0.35-0.45 s and was chosen to stay under ~0.7 s. The full browser
   // suite runs files in parallel (and CI machines vary), which slows single samples 2-4x, so the hard limits here are
-  // generous: they catch an order-of-magnitude regression, not a few hundred ms. Best of three samples.
+  // generous: they catch an order-of-magnitude regression, not a few hundred ms. Best of three samples. On a busy
+  // machine the limit grows with a control (a tenth of the text, timed in the same test): see `limit`.
   const BUDGET_MS = 8000 // best of three; idle numbers are in the comment above, this only catches a hang-level regression
   const json = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: i, name: `item ${i}`, tags: ['a', 'b'], ok: true, v: i * 1.5, nested: { x: i, y: 'text' } })))
   const prettyJson = (chars: number) => {
@@ -75,35 +85,40 @@ describe('code view: performance', () => {
     }
     return json(n)
   }
-  async function best(src: string, file: string) {
+  async function best(src: string, file: string, control: { ms: number }) {
+    const budget = () => limit(BUDGET_MS, control, 30)
     let r = await timed(src, file)
-    for (let i = 0; i < 2 && r.ms >= BUDGET_MS; i++) {
+    for (let i = 0; i < 2 && r.ms >= budget(); i++) {
       const again = await timed(src, file)
       if (again.ms < r.ms) r = again
     }
     return r
   }
   async function timed(src: string, file: string) {
-    const { host } = mount()
+    // Local to this call (not the file's `result` / `stage`): if the test ever timed out, this would still be running
+    // while the next test uses those, and would tear down the next test's document.
+    const { stage: box, host } = mount()
     const t0 = performance.now()
-    result = await renderDocument({ container: host, source: new File([src], file) })
+    const rendered = await renderDocument({ container: host, source: new File([src], file) })
     void host.offsetHeight
     await frame()
     const ms = performance.now() - t0
     const highlighted = host.querySelector('[class*="odv-tk-"]') !== null
     const text = [...host.querySelectorAll('.odv-code-text')].map((c) => c.textContent).join('\n')
-    result.destroy()
-    result = undefined
+    rendered.destroy()
+    box.remove()
     return { ms, highlighted, text }
   }
 
   it('highlights a file at the default cap within budget (JS)', async () => {
     expect(DEFAULT_MAX_HIGHLIGHT).toBe(300_000)
     const src = sample(100_000).slice(0, DEFAULT_MAX_HIGHLIGHT)
-    const r = await best(src, 'mid.js')
-    console.log(`PERF highlighted js ${src.length} chars: ${r.ms.toFixed(0)} ms`)
+    const control = await timed(src.slice(0, DEFAULT_MAX_HIGHLIGHT / 10), 'control.js') // a tenth of the text, highlighted too
+    expect(control.highlighted).toBe(true)
+    const r = await best(src, 'mid.js', control)
+    console.log(`PERF highlighted js ${src.length} chars: ${r.ms.toFixed(0)} ms (a tenth: ${control.ms.toFixed(0)} ms)`)
     expect(r.highlighted).toBe(true)
-    expect(r.ms).toBeLessThan(BUDGET_MS)
+    expect(r.ms, `${src.length} chars vs. a tenth of them (${control.ms.toFixed(0)} ms)`).toBeLessThan(limit(BUDGET_MS, control, 30))
   })
 
   it('highlights pretty-printed JSON at the default cap within budget', async () => {
@@ -111,19 +126,23 @@ describe('code view: performance', () => {
     const pretty = JSON.stringify(JSON.parse(raw), null, 2)
     expect(pretty.length).toBeLessThanOrEqual(DEFAULT_MAX_HIGHLIGHT)
     expect(pretty.length).toBeGreaterThan(DEFAULT_MAX_HIGHLIGHT * 0.8)
-    const r = await best(raw, 'mid.json')
-    console.log(`PERF highlighted json ${pretty.length} chars: ${r.ms.toFixed(0)} ms`)
+    const control = await timed(prettyJson(DEFAULT_MAX_HIGHLIGHT / 10), 'control.json') // a tenth of the text, highlighted too
+    expect(control.highlighted).toBe(true)
+    const r = await best(raw, 'mid.json', control)
+    console.log(`PERF highlighted json ${pretty.length} chars: ${r.ms.toFixed(0)} ms (a tenth: ${control.ms.toFixed(0)} ms)`)
     expect(r.highlighted).toBe(true)
     expect(r.text).toBe(pretty)
-    expect(r.ms).toBeLessThan(BUDGET_MS)
+    expect(r.ms, `${pretty.length} chars vs. a tenth of them (${control.ms.toFixed(0)} ms)`).toBeLessThan(limit(BUDGET_MS, control, 30))
   })
 
   it('renders a file above the cap plain, and quickly', async () => {
     const src = sample(100_000).slice(0, DEFAULT_MAX_HIGHLIGHT + 1_000)
+    const control = await timed(src.slice(0, 30_000), 'control.js') // a tenth of the text, plain too
     const r = await timed(src, 'over.js')
-    console.log(`PERF plain js ${src.length} chars: ${r.ms.toFixed(0)} ms`)
+    console.log(`PERF plain js ${src.length} chars: ${r.ms.toFixed(0)} ms (a tenth: ${control.ms.toFixed(0)} ms)`)
     expect(r.highlighted).toBe(false)
-    expect(r.ms).toBeLessThan(5_000) // ~25-40 ms idle; the point is that it skips highlighting (checked above)
+    // ~25-40 ms idle; the point is that it skips highlighting (checked above)
+    expect(r.ms, `${src.length} chars vs. a tenth of them (${control.ms.toFixed(0)} ms)`).toBeLessThan(limit(5_000, control, 30))
     expect(r.text).toBe(src)
   })
 })

@@ -59,7 +59,7 @@ afterEach(() => {
 })
 
 /** Wait until `selector` matches inside `root` (virtualized renderers paint async). */
-async function waitFor(root: Element, selector: string, timeout = 15_000): Promise<Element> {
+async function waitFor(root: Element, selector: string, timeout = 60_000): Promise<Element> {
   const start = performance.now()
   while (performance.now() - start < timeout) {
     const el = root.querySelector(selector)

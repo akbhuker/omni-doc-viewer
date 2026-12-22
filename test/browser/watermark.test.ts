@@ -26,7 +26,7 @@ afterEach(() => {
 })
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-async function until(cond: () => boolean, what = 'condition', timeout = 15_000): Promise<void> {
+async function until(cond: () => boolean, what = 'condition', timeout = 60_000): Promise<void> {
   const start = performance.now()
   while (!cond()) {
     if (performance.now() - start > timeout) throw new Error(`timeout waiting for ${what}`)

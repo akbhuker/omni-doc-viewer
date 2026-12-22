@@ -27,7 +27,7 @@ afterEach(() => {
   container?.remove()
 })
 
-async function until(cond: () => boolean, timeout = 15_000): Promise<void> {
+async function until(cond: () => boolean, timeout = 60_000): Promise<void> {
   const start = performance.now()
   while (!cond()) {
     if (performance.now() - start > timeout) throw new Error('timeout')
@@ -107,6 +107,16 @@ describe('pdf: password-protected documents', () => {
 
 describe('pdf: large documents', () => {
   it('reports the page count, reserves every page box, and rasterizes only pages near the viewport', async () => {
+    // The control, timed in the same test: how long this machine takes to open a one-page PDF to its first canvas
+    // (this also starts pdf.js and its worker, so the 200-page file below is not charged for that).
+    mount()
+    const controlStarted = performance.now()
+    result = await renderDocument({ container, source: sampleUrl })
+    await until(() => container.querySelector('.odv-pdf-page canvas') !== null)
+    const control = performance.now() - controlStarted
+    result.destroy()
+    container.remove()
+
     mount()
     const started = performance.now()
     result = await renderDocument({ container, source: manyPagesUrl })
@@ -120,8 +130,10 @@ describe('pdf: large documents', () => {
     const rendered = container.querySelectorAll('.odv-pdf-page canvas').length
     expect(rendered).toBeGreaterThan(0)
     expect(rendered).toBeLessThan(60)
-    // Page sizing is lazy: the first canvas should not wait for 200 round-trips.
-    expect(firstPaint).toBeLessThan(5_000)
+    // Page sizing is lazy: the first canvas should not wait for 200 round-trips. A quiet machine takes well under a
+    // second; a busy one takes longer for the one-page control too, so the limit moves with it (waiting for 200
+    // page reads would take far more than 20 times the control's one).
+    expect(firstPaint, `first canvas of 200 pages vs. 1 page (${control.toFixed(0)} ms)`).toBeLessThan(Math.max(5_000, control * 20))
     // Mixed page sizes (every 10th page is A5) are reflected once sized.
     await until(() => {
       const p10 = container.querySelector<HTMLElement>('[data-odv-page="10"]')!
