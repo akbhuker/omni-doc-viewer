@@ -1,4 +1,13 @@
-import { useState, type ReactElement, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { MAX_ZOOM, MIN_ZOOM } from '../core/viewer/constants'
 import type { ViewMode } from '../core/viewer/types'
 import { Icon, IconContinuous, IconSinglePage } from './icons'
@@ -61,6 +70,98 @@ export interface ToolbarProps {
   items?: Partial<Record<ToolbarItem, boolean>>
   /** Extra controls rendered in the actions group. */
   extra?: ReactNode
+  /** Advertise the viewer's keyboard shortcuts on the buttons (`aria-keyshortcuts`). Default `true`. */
+  shortcuts?: boolean
+}
+
+/**
+ * Controls the arrow keys move between: the viewer's own enabled buttons (the page field keeps its own arrows, and
+ * anything passed as `extra` is the application's: it keeps normal Tab stops and its own keys).
+ */
+const rovingControls = (bar: HTMLElement): HTMLElement[] =>
+  Array.from(bar.querySelectorAll<HTMLElement>('button:not(:disabled)')).filter((el) => !el.closest('[data-odv-extra]'))
+
+/**
+ * Roving tab index (WAI-ARIA toolbar pattern): the bar's own buttons are ONE tab stop, the arrow keys / Home / End
+ * move between them, and Tab leaves. The bar is read from the DOM after every render, so a button that becomes
+ * disabled (Previous on page 1) while it has focus hands focus to its neighbour.
+ */
+function useRovingToolbar(ref: RefObject<HTMLDivElement>): {
+  onKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => void
+  onFocus: (e: ReactFocusEvent<HTMLDivElement>) => void
+  onBlur: (e: ReactFocusEvent<HTMLDivElement>) => void
+} {
+  /** The button that is the tab stop (remembered while focus is elsewhere). */
+  const stop = useRef<HTMLElement | null>(null)
+  /** The button that has focus right now; null whenever focus is outside the bar. */
+  const focused = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    const bar = ref.current
+    if (!bar) return
+    // The focused control just became disabled: keep keyboard users where they were instead of at the page top.
+    const lost = focused.current
+    if (lost && (lost as HTMLButtonElement).disabled && (document.activeElement === document.body || document.activeElement === lost)) {
+      const all = Array.from(bar.querySelectorAll<HTMLElement>('button')).filter((el) => !el.closest('[data-odv-extra]'))
+      const from = all.indexOf(lost)
+      const heir = [...all.slice(from + 1), ...all.slice(0, from).reverse()].find((el) => !(el as HTMLButtonElement).disabled)
+      if (heir) {
+        stop.current = heir
+        focused.current = heir
+        heir.focus()
+      }
+    }
+    const controls = rovingControls(bar)
+    const tab = stop.current && controls.includes(stop.current) ? stop.current : controls[0]
+    for (const el of controls) el.tabIndex = el === tab ? 0 : -1
+  })
+
+  const own = (target: HTMLElement): boolean => target.tagName === 'BUTTON' && !target.closest('[data-odv-extra]')
+
+  const onFocus = (e: ReactFocusEvent<HTMLDivElement>): void => {
+    const target = e.target as HTMLElement
+    const bar = ref.current
+    if (!bar || !own(target)) {
+      focused.current = null
+      return
+    }
+    stop.current = focused.current = target
+    for (const el of rovingControls(bar)) el.tabIndex = el === target ? 0 : -1
+  }
+
+  const onBlur = (e: ReactFocusEvent<HTMLDivElement>): void => {
+    // A button that was just disabled loses focus without the user leaving: keep it for the effect above.
+    if (e.target instanceof HTMLButtonElement && e.target.disabled) return
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) focused.current = null
+  }
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+    const bar = ref.current
+    const target = e.target as HTMLElement
+    // Arrow keys inside the page field, or in the application's own `extra` controls, belong to them.
+    if (!bar || !own(target)) return
+    const controls = rovingControls(bar)
+    const at = controls.indexOf(target)
+    if (at < 0) return
+    let next: number
+    if (e.key === 'ArrowRight') next = (at + 1) % controls.length
+    else if (e.key === 'ArrowLeft') next = (at - 1 + controls.length) % controls.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = controls.length - 1
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+    controls[next]!.focus()
+  }
+
+  return { onKeyDown, onFocus, onBlur }
+}
+
+/** The platform's shortcut for find, shown in the Search button's tooltip. */
+function findShortcut(): string {
+  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
+  return mac ? '⌘F' : 'Ctrl+F'
 }
 
 export function Toolbar({
@@ -94,8 +195,12 @@ export function Toolbar({
   labels,
   items,
   extra,
+  shortcuts = true,
 }: ToolbarProps): ReactElement {
   const t = { ...DEFAULT_LABELS, ...labels }
+  const barRef = useRef<HTMLDivElement>(null)
+  const roving = useRovingToolbar(barRef)
+  const keys = (value: string): string | undefined => (shortcuts ? value : undefined)
   const show = (item: ToolbarItem) => items?.[item] !== false
   const [draft, setDraft] = useState(String(current))
   // Keep the input in sync as the page changes via scroll / buttons. This is
@@ -113,7 +218,16 @@ export function Toolbar({
   }
 
   return (
-    <div className="odv-pg-bar" role="toolbar" aria-label={t.toolbar}>
+    <div
+      ref={barRef}
+      className="odv-pg-bar"
+      role="toolbar"
+      aria-label={t.toolbar}
+      aria-orientation="horizontal"
+      onFocus={roving.onFocus}
+      onBlur={roving.onBlur}
+      onKeyDown={roving.onKeyDown}
+    >
       {show('pages') && (
         <div className="odv-pg-grp">
           <button
@@ -122,6 +236,7 @@ export function Toolbar({
             onClick={onPrev}
             disabled={disabled || current <= 1}
             aria-label={t.previousPage}
+            aria-keyshortcuts={keys('PageUp p')}
             title={t.previousPage}
           >
             <Icon d="M15 18l-6-6 6-6" />
@@ -148,6 +263,7 @@ export function Toolbar({
             onClick={onNext}
             disabled={disabled || current >= total}
             aria-label={t.nextPage}
+            aria-keyshortcuts={keys('PageDown n')}
             title={t.nextPage}
           >
             <Icon d="M9 18l6-6-6-6" />
@@ -162,6 +278,7 @@ export function Toolbar({
           onClick={onThumbnails}
           disabled={disabled}
           aria-label={t.thumbnails}
+          data-odv-btn="thumbnails"
           aria-pressed={thumbnailsOpen}
           title={t.thumbnails}
         >
@@ -175,6 +292,7 @@ export function Toolbar({
           onClick={onOutline}
           disabled={disabled}
           aria-label={t.outline}
+          data-odv-btn="outline"
           aria-pressed={outlineOpen}
           title={t.outline}
         >
@@ -191,6 +309,7 @@ export function Toolbar({
             onClick={onZoomOut}
             disabled={disabled || zoom <= MIN_ZOOM}
             aria-label={t.zoomOut}
+            aria-keyshortcuts={keys('-')}
             title={t.zoomOut}
           >
             <Icon d="M5 12h14" />
@@ -200,6 +319,8 @@ export function Toolbar({
             className="odv-pg-pct"
             onClick={onZoomReset}
             disabled={disabled}
+            aria-label={t.resetZoomAt(Math.round(zoom * 100))}
+            aria-keyshortcuts={keys('0')}
             title={t.resetZoom}
           >
             {Math.round(zoom * 100)}%
@@ -210,6 +331,7 @@ export function Toolbar({
             onClick={onZoomIn}
             disabled={disabled || zoom >= MAX_ZOOM}
             aria-label={t.zoomIn}
+            aria-keyshortcuts={keys('+')}
             title={t.zoomIn}
           >
             <Icon d="M12 5v14M5 12h14" />
@@ -263,8 +385,11 @@ export function Toolbar({
             onClick={onSearch}
             disabled={disabled}
             aria-label={t.search}
+            data-odv-btn="search"
             aria-pressed={searchOpen}
-            title={`${t.search} (Ctrl+F)`}
+            aria-keyshortcuts={keys('Control+F Meta+F')}
+            title={shortcuts ? t.searchWithShortcut(findShortcut()) : t.search}
+            suppressHydrationWarning
           >
             <Icon d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.35-4.35" />
           </button>
@@ -324,7 +449,11 @@ export function Toolbar({
             />
           </button>
         )}
-        {extra}
+        {extra && (
+          <span data-odv-extra style={{ display: 'contents' }}>
+            {extra}
+          </span>
+        )}
       </div>
 
       {show('viewMode') && (
@@ -333,6 +462,9 @@ export function Toolbar({
           className="odv-pg-mode"
           onClick={onToggleMode}
           disabled={disabled}
+          aria-label={
+            viewMode === 'paged' ? `${t.singlePage}: ${t.switchToContinuous}` : `${t.continuous}: ${t.switchToSinglePage}`
+          }
           title={viewMode === 'paged' ? t.switchToContinuous : t.switchToSinglePage}
         >
           {viewMode === 'paged' ? (

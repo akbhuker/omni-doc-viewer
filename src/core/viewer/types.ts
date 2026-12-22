@@ -99,6 +99,8 @@ export interface ViewerState {
   error: Error | null
   type?: AnyDocType
   meta?: RenderMeta
+  /** File name of the loaded document (from the URL or `File.name`), when known. */
+  filename?: string
   /** Current page, 1-based. */
   page: number
   /** Always ≥ 1. */
@@ -126,6 +128,8 @@ export interface LoadOverrides extends RenderTuning {
   annotate?: AnnotateOptions
   /** The annotations for this load: replaces the list the viewer kept (see `ViewerOptions.annotations`). */
   annotations?: readonly Annotation[]
+  /** Replaces `ViewerOptions.alt` for this load. */
+  alt?: string
 }
 
 export interface ViewerOptions extends RenderTuning {
@@ -192,6 +196,19 @@ export interface ViewerOptions extends RenderTuning {
   /** Colour theme applied to `host` (see `RenderOptions.theme`). */
   theme?: 'light' | 'dark' | 'auto'
   styleNonce?: string
+  /**
+   * Called after a zoom the user asked for: `zoomIn()` / `zoomOut()` / `resetZoom()` / `setZoom()` (so keys and
+   * gestures), `fitWidth()` and `fitPage()`, and only when the zoom changed. Not called for the automatic fit that
+   * follows a load, a resize or a rotation. The React viewer uses it to announce the zoom.
+   */
+  onUserZoom?: (zoom: number) => void
+  /** Alternative text of an image document (see `RenderOptions.alt`). Default: the file name. */
+  alt?: string
+  /**
+   * Keyboard shortcuts of `handleKeyDown()`: PageUp/PageDown, n/p, arrows, Home/End and the zoom keys. Set `false`
+   * to switch them all off (it then never consumes a key). Default `true`.
+   */
+  keyboardShortcuts?: boolean
   /**
    * Translations of the strings renderers and the thumbnail / outline widgets
    * put on the page (see `RenderMessages`). Missing keys keep the English
@@ -302,8 +319,10 @@ export interface ViewerController {
   setAnnotationTool(tool: AnnotationTool): void
 
   /**
-   * Handle ←/→, PageUp/PageDown, Home/End (without Ctrl/Cmd/Alt) and
-   * Ctrl/Cmd + `+` / `-` / `0` zoom. Returns true when consumed.
+   * Handle ←/→, PageUp/PageDown, n/p, Home/End and `+` / `-` / `0` zoom (without Ctrl/Cmd/Alt), and
+   * Ctrl/Cmd + `+` / `-` / `0` zoom. Returns true when consumed; always false with `keyboardShortcuts: false`.
+   * Keys typed into a field or editable content inside the viewer (and IME composition) are never handled, so it is
+   * safe to call it for every `keydown` that bubbles up to a container.
    */
   handleKeyDown(event: KeyboardEvent): boolean
 

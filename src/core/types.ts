@@ -437,6 +437,11 @@ export interface RenderOptions extends RenderTuning {
   onAnnotationsChange?: (list: Annotation[], change: AnnotationChange) => void
   /** Called when the pointer tool changes (a note was placed, Escape pressed): `'select'` or `'note'`. */
   onAnnotationToolChange?: (tool: AnnotationTool) => void
+  /**
+   * Alternative text of an image document (`<img alt>`). Default: the file name, or the `imageAlt` message when the
+   * source has none. Pass `''` to mark a purely decorative image.
+   */
+  alt?: string
   /** Called if rendering fails. The returned promise also rejects. */
   onError?: (error: Error) => void
   /**

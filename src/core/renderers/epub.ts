@@ -1,4 +1,5 @@
 import type JSZip from 'jszip'
+import { ACCENT_TEXT } from '../accent'
 import { RenderError, type ArchiveLimits, type Renderer, type RendererInput } from '../types'
 import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from '../encoding'
@@ -686,7 +687,7 @@ const EPUB_CSS = `
   margin:1.4em 0 .6em;line-height:1.25;font-weight:650}
 .odv-epub-page h1{font-size:1.8em}.odv-epub-page h2{font-size:1.5em}.odv-epub-page h3{font-size:1.25em}
 .odv-epub-page p,.odv-epub-page ul,.odv-epub-page ol,.odv-epub-page blockquote,.odv-epub-page pre,.odv-epub-page table{margin:0 0 1em}
-.odv-epub-page a{color:var(--odv-accent,#2257d6);text-decoration:underline}
+.odv-epub-page a{color:${ACCENT_TEXT};text-decoration:underline}
 .odv-epub-page blockquote{padding:0 1em;color:var(--odv-fg-muted,#57606a);border-left:.25em solid var(--odv-border,#d0d7de)}
 .odv-epub-page img,.odv-epub-page svg{max-width:100%;height:auto}
 .odv-epub-page pre,.odv-epub-page code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em}

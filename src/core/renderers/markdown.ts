@@ -1,4 +1,5 @@
 import { type Renderer, type RenderWarning } from '../types'
+import { ACCENT_TEXT } from '../accent'
 import { createDomSearchProvider } from '../search/dom'
 import { decodeText } from './text'
 import { loadSanitizer } from '../sanitize'
@@ -108,7 +109,7 @@ const MARKDOWN_CSS = `
 .odv-markdown h2{font-size:1.5em;padding-bottom:.3em;border-bottom:1px solid var(--odv-border,#e2e5ea)}
 .odv-markdown h3{font-size:1.25em}
 .odv-markdown p,.odv-markdown ul,.odv-markdown ol,.odv-markdown blockquote{margin:0 0 1em}
-.odv-markdown a{color:var(--odv-accent,#2257d6);text-decoration:none}
+.odv-markdown a{color:${ACCENT_TEXT};text-decoration:none}
 .odv-markdown a:hover{text-decoration:underline}
 .odv-markdown code{background:var(--odv-surface-alt,#f1f3f6);border-radius:5px;padding:.15em .4em;font-size:.88em;
   font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}

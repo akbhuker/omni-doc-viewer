@@ -106,6 +106,7 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Text extraction & selection events** — `getText()` returns the plain text of a page or the whole document (even PDF pages that were never rendered, spreadsheets as TSV), and `onSelectionChange` reports what the user selected with page-relative rectangles you can store as citations or annotations ([details](#text-extraction--selection)).
 - **Watermarks** — a repeated, rotated text overlay on every page that scales with zoom, survives virtualization and rotation, and is included when printing ([details](#watermark)).
 - **Highlights and comments (PDF)** — select text, pick *Highlight* or *Comment*, or drop a note anywhere on a page. The annotations are plain JSON you store yourself, survive zoom, rotation and virtualization, are included when printing, and are never executed as HTML ([details](#annotations-highlights-and-comments)).
+- **Accessible** — a labelled viewer region, a keyboard-operable toolbar with roving focus, scoped keyboard shortcuts, screen-reader announcements (document loaded, page, search results), keyboard-driven thumbnails and outline, visible focus, high-contrast and reduced-motion support ([details](#accessibility)).
 - **Find with options** — the find bar has match-case and whole-word toggles (also available from code).
 - **Document outline** — a table-of-contents sidebar from PDF bookmarks (nested, with named destinations and links), Word and Markdown headings, EPUB tables of contents, and PowerPoint slide titles ([details](#outline-sidebar)).
 - **Real images in PowerPoint** — EMF/WMF metafiles are rasterized to PNG, layout-inherited picture placeholders are positioned correctly (cases most viewers drop), and slide media is served as object URLs (no base64 inflation on the heap). Decks with broken `[Content_Types]`/relationship structures are repaired before rendering instead of silently showing 0 slides.
@@ -399,6 +400,10 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `limits` | `{ maxUncompressedBytes?, maxCompressionRatio? }` | 1 GiB / 200 | Zip-bomb limits for docx, pptx, xlsx and the EPUB book budget ([details](#security)). |
 | `renderers` | `Record<string, loader \| registration>` | — | Custom / overriding renderers ([details](#custom-renderers-and-fallbacks)). |
 | `fallback` | `AnyDocType \| loader` | — | What to render when detection fails. |
+| `keyboardShortcuts` | `boolean` | `true` | The viewer's keyboard shortcuts while focus is inside it. `false` switches them all off ([details](#accessibility)). |
+| `announcements` | `boolean` | `true` | Screen-reader announcements: document loaded, page, search result, zoom, and the error of a custom `errorFallback` ([details](#accessibility)). |
+| `ariaLabel` | `string` | file name | Accessible name of the viewer region. Defaults to the file name, else `labels.documentLabel` (`Document`). |
+| `alt` | `string` | file name | Alt text of an image document (`''` marks a decorative image). |
 | `className` | `string` | — | Applied to the root element. |
 | `style` | `CSSProperties` | — | Applied to the root element. |
 
@@ -410,17 +415,7 @@ Set `pagination` to turn the plain viewer into a full reading experience. The to
 - **Zoom** (−, %, +), **fit-width**, **fit-page**, **download** (the original file), and **print**.
 - **Fullscreen** — the whole viewer (toolbar included) fills the screen. The button only appears where the browser supports element fullscreen (not on iPhone Safari).
 - A **paged ⇄ continuous** toggle (one page at a time, or a vertical scroll of all pages).
-- **Keyboard shortcuts** while the viewer is focused (click it or Tab to it):
-
-  | Keys | Action |
-  |---|---|
-  | <kbd>←</kbd>/<kbd>→</kbd>, <kbd>PageUp</kbd>/<kbd>PageDown</kbd>, <kbd>Home</kbd>/<kbd>End</kbd> | Previous / next page, first / last page. Ignored while <kbd>Ctrl</kbd>, <kbd>⌘</kbd> or <kbd>Alt</kbd> is held, so <kbd>⌘</kbd>+<kbd>←</kbd> and <kbd>Alt</kbd>+<kbd>←</kbd> still go Back. |
-  | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>+</kbd> or <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom in / out / reset (only for formats that zoom). |
-  | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>F</kbd> | Open the find bar. |
-  | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>P</kbd> | Print the document (not the surrounding page). Where printing isn't available, or `toolbarItems.print` is `false`, the browser's own print dialog opens as usual. |
-  | <kbd>F</kbd> | Toggle fullscreen (where available and `toolbarItems.fullscreen` isn't `false`). |
-
-  Shortcuts do nothing while you type in an input, textarea, select or editable element.
+- **Keyboard shortcuts** while focus is inside the viewer, never page-wide (the full table is under [Accessibility](#accessibility)). `keyboardShortcuts={false}` turns them off.
 - **Touch & trackpad:** pinch to zoom, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+wheel to zoom, swipe left/right to flip pages in paged mode (`gestures`, on by default). A page wider than the viewer (phones, sidebars) is fitted to the width automatically (`initialZoom="auto"`).
 - **Vertical *and* horizontal scrolling** (horizontal kicks in when zoomed or for wide slides).
 
@@ -848,7 +843,11 @@ The viewer is styled entirely through `--odv-*` custom properties (toolbar, stag
 .my-viewer { --odv-page-filter: invert(0.9) hue-rotate(180deg); }
 ```
 
-Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, `--odv-toolbar-bg`, `--odv-toolbar-fg`, `--odv-toolbar-hover`, `--odv-toolbar-active`, `--odv-input-bg`, `--odv-input-border`, `--odv-accent`, `--odv-accent-ring`, `--odv-page-bg`, `--odv-page-shadow`, `--odv-page-filter`, `--odv-highlight`, `--odv-highlight-active`, `--odv-selection`, `--odv-link` (spreadsheet links), `--odv-surface`, `--odv-surface-alt`, `--odv-error`, and the syntax colours `--odv-code-comment`, `--odv-code-keyword`, `--odv-code-string`, `--odv-code-number`, `--odv-code-title`, `--odv-code-attr`, `--odv-code-builtin`, `--odv-code-addition`, `--odv-code-deletion`. When no `theme` is passed nothing is tagged and the light defaults apply — existing integrations look exactly as before.
+Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, `--odv-toolbar-bg`, `--odv-toolbar-fg`, `--odv-toolbar-hover`, `--odv-toolbar-active`, `--odv-input-bg`, `--odv-input-border`, `--odv-accent`, `--odv-accent-ring`, `--odv-accent-text`, `--odv-accent-strong`, `--odv-focus`, `--odv-page-bg`, `--odv-page-shadow`, `--odv-page-filter`, `--odv-highlight`, `--odv-highlight-active`, `--odv-selection`, `--odv-link` (spreadsheet links), `--odv-surface`, `--odv-surface-alt`, `--odv-error`, and the syntax colours `--odv-code-comment`, `--odv-code-keyword`, `--odv-code-string`, `--odv-code-number`, `--odv-code-title`, `--odv-code-attr`, `--odv-code-builtin`, `--odv-code-addition`, `--odv-code-deletion`. When no `theme` is passed nothing is tagged and the light defaults apply.
+
+**Accent tokens.** `--odv-accent` is your brand colour for borders and fills. Three more tokens are derived from it, so setting only `--odv-accent` recolours everything, and each can be set on its own: `--odv-accent-text` (accent used as *text or icon*: links in Markdown, EPUB and RTF, the pressed toolbar button, the current outline entry; default: the accent darkened 30% in the light theme, lightened 30% in the dark one, to reach 4.5:1), `--odv-accent-strong` (a fill under white text, such as the password button; default: the accent darkened 30%) and `--odv-focus` (the keyboard focus ring; default `--odv-accent-text`). They are computed where they are used, so `--odv-accent` can be set on the viewer or any ancestor. Choose an accent that is dark enough for white text, or set `--odv-accent-strong` yourself.
+
+**Visible changes to the default look** (made for WCAG AA contrast): `--odv-fg-muted` is darker (`#636368` light, `#9a9aa2` dark), `--odv-input-border` is darker (`#8a8a90` light, `#8a8a94` dark) so field borders are visible, links in Markdown, EPUB and RTF and the pressed-button colour are a darker shade of the accent, and keyboard focus now draws a 2 px outline. If you override these tokens, check your own contrast.
 
 **Content Security Policy.** Stylesheets are injected through constructable stylesheets (`adoptedStyleSheets`), which CSP `style-src` doesn't restrict; where that API is missing they fall back to `<style>` elements carrying your nonce: `<DocViewer styleNonce={nonce} />` or `renderDocument({ styleNonce })` / `setStyleNonce(nonce)`. Inline styles are set through the CSSOM (`element.style.x = …`), which is likewise CSP-clean. The pdf.js worker needs `worker-src` to allow its URL (or `blob:` when a CDN fallback is used); so does the [spreadsheet worker](#the-spreadsheet-worker).
 
@@ -886,7 +885,9 @@ Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, 
 | `toolbar` | `Document navigation` |
 | `previousPage` / `nextPage` | `Previous page` / `Next page` |
 | `pageNumber` | `Page number` |
+| `searchWithShortcut(shortcut)` | `Search (Ctrl+F)`, or `Search (⌘F)` on macOS (tooltip of the Search button) |
 | `zoomIn` / `zoomOut` / `resetZoom` | `Zoom in` / `Zoom out` / `Reset zoom` |
+| `resetZoomAt(percent)` | `Reset zoom, now 125%` (the name of the zoom button, which shows the zoom) |
 | `fitWidth` / `fitPage` | `Fit width` / `Fit page` |
 | `fullscreen` / `exitFullscreen` | `Fullscreen` / `Exit fullscreen` |
 | `rotate` | `Rotate` |
@@ -905,6 +906,11 @@ Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, 
 | `passwordTitle` | `This document is password-protected` |
 | `passwordIncorrect` | `Incorrect password, please try again` |
 | `passwordPlaceholder` / `passwordSubmit` / `passwordCancel` | `Password` / `Open` / `Cancel` |
+| `documentLabel` | `Document` (name of the viewer region when the file has no name) |
+| `documentLoaded(type, pageCount?)` | `PDF document loaded, 12 pages.` (spoken) |
+| `pageChanged(page, total)` | `Page 3 of 12` (spoken) |
+| `searchResult(current, total)` | `3 of 12` (spoken; `noMatches` when there are none) |
+| `zoomChanged(percent)` | `Zoom 125%` (spoken) |
 
 **Renderer messages** (`RenderMessages`, the same keys work in the core, see below)
 
@@ -912,11 +918,14 @@ Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, 
 |---|---|---|
 | `locale` | the browser's | BCP 47 tag (`'de'`) used to format the numbers in `rowsShown`. |
 | `pageLabel(page)` | `Page 3` | Accessible name of a PDF / TIFF page, a thumbnail, and a printed TIFF image. |
+| `pageOfLabel(page, total)` | `Page 3 of 12` | Accessible name of a page region in the viewer (PDF, Word, TIFF pages). |
+| `slideOfLabel(slide, total)` | `Slide 3 of 12` | Accessible name of a slide region (PowerPoint). |
+| `thumbnailsLabel` | `Page thumbnails` | Accessible name of the thumbnail list. |
 | `sectionLabel(section)` | `Section 2` | Accessible name of an EPUB section. |
 | `rowsShown(shown, total, locale?)` | `Showing first 1,000 of 2,500 rows` | Notice under a CSV / spreadsheet cut at its row cap (also printed). |
 | `csvData` | `CSV data` | Accessible name of a CSV table. |
 | `hiddenSheet` | `Hidden sheet` | Tooltip of a hidden sheet's tab (`xlsx.showHiddenSheets`). |
-| `imageAlt` | `Image document` | Alt text of an image. |
+| `imageAlt` | `Image document` | Alt text of an image that has no file name (the file name, or the `alt` option, wins). |
 | `videoLabel` / `audioLabel` | `Video` / `Audio` | Accessible name of a player when the file has no name. |
 | `htmlTitle` | `HTML document` | Title of the iframe showing an HTML document. |
 | `tiffPageImage(page)` | `TIFF page 1` | Accessible name of a decoded TIFF page. |
@@ -1060,7 +1069,7 @@ await viewer.load(file)            // or a URL, Blob, bytes, Response, { base64 
 viewer.nextPage()
 viewer.fitWidth()
 viewer.subscribe((state) => render(state))   // state: page, pageCount, zoom, rotation, viewMode, status, progress, capabilities…
-stage.addEventListener('keydown', (e) => viewer.handleKeyDown(e))   // arrows / Page / Home / End, Ctrl/⌘ + + - 0
+stage.addEventListener('keydown', (e) => viewer.handleKeyDown(e))   // arrows / Page / n p / Home / End, + - 0 (with or without Ctrl/⌘)
 // later
 viewer.destroy()
 ```
@@ -1073,6 +1082,7 @@ interface ViewerState {
   error: Error | null
   type?: DocType
   meta?: RenderMeta
+  filename?: string                         // of the loaded document, when known
   page: number; pageCount: number
   zoom: number; rotation: 0 | 90 | 180 | 270
   viewMode: 'paged' | 'continuous'
@@ -1082,7 +1092,9 @@ interface ViewerState {
 }
 ```
 
-The controller has the same methods as the React [`ViewerHandle`](#imperative-api-ref) (except `toggleFullscreen()`, which is React-level) plus `load(source, overrides?)`, `reload()`, `getResult()`, `setWatermark(watermark)` and `destroy()`. Its options also take `onSelectionChange`, `watermark` and `onFormChange` (see [Text extraction & selection](#text-extraction--selection), [Watermark](#watermark) and [PDF forms](#pdf-forms)); `handleKeyDown()` leaves plain keys alone while the focus is in a form field.
+`keyboardShortcuts: false` makes `handleKeyDown()` consume nothing, and `alt` sets the alt text of an image document. `handleKeyDown()` never handles a plain key typed into a field, editable content or text widget (it looks at the real origin of the event, through shadow roots; this includes the inputs of a [PDF form](#pdf-forms)), nor an IME composition, so it is safe to call it for every `keydown` that bubbles up to your container; call it only for keys pressed inside the viewer. <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> (zoom) still work with focus in a field, since they are not typing.
+
+The controller has the same methods as the React [`ViewerHandle`](#imperative-api-ref) (except `toggleFullscreen()`, which is React-level) plus `load(source, overrides?)`, `reload()`, `getResult()`, `setWatermark(watermark)` and `destroy()`. Its options also take `onSelectionChange`, `watermark` and `onFormChange` (see [Text extraction & selection](#text-extraction--selection), [Watermark](#watermark) and [PDF forms](#pdf-forms)).
 
 ### `RenderResult`
 
@@ -1720,12 +1732,70 @@ The package is built around **dynamic imports**, so you only pay for the formats
 
 ## Accessibility
 
-- **PDF text layer** (on by default) makes PDFs **selectable, searchable, and readable by screen readers** — not just an image of a page.
-- Each PDF page is a labelled region (`role="region"`, `aria-label="Page N"`; translatable through `labels.pageLabel`).
-- Toolbar controls have `aria-label`s and are keyboard-operable; the viewport is focusable and responds to arrow/Page/Home/End keys and the [shortcuts](#page-navigation-pagination).
-- PDF form fields are native inputs: each has an accessible name (the field's tooltip or name), a required field is marked `aria-required`, a visible focus ring follows the theme, and <kbd>Tab</kbd> walks the fields in page order ([details](#pdf-forms)).
-- The error state uses `role="alert"`.
-- **Annotations:** highlights and notes are real buttons with accessible names, reachable with Tab; the selection menu has keyboard equivalents (Alt+Shift+H / Alt+Shift+C); the comment box is a labelled dialog that keeps Tab inside it, saves with Enter, closes with Escape and returns focus to the page ([details](#annotations-highlights-and-comments)).
+The viewer is built to be used with a keyboard and a screen reader, and is checked with [axe-core](https://github.com/dequelabs/axe-core) in Chromium, Firefox and WebKit for every format (PDF, Word, Excel, PowerPoint, image, Markdown, EPUB, CSV, TIFF) with the toolbar, find bar, thumbnails and outline open.
+
+**What is supported**
+
+- **A labelled region.** The viewer is `role="region"` named after the file (or `ariaLabel`, or `labels.documentLabel`: "Document") and has `aria-busy` while it loads. The scrollable document area is focusable.
+- **Toolbar.** `role="toolbar"` with a name, one tab stop and arrow-key movement between its buttons (roving tab index: <kbd>←</kbd>/<kbd>→</kbd> move, <kbd>Home</kbd>/<kbd>End</kbd> jump, <kbd>Tab</kbd> leaves). Every button has a name, the toggles (search, thumbnails, outline) use `aria-pressed`, the zoom button's name carries the zoom ("Reset zoom, now 125%") and the buttons advertise their shortcuts with `aria-keyshortcuts`. Controls you add with `toolbarExtra` are yours: they keep their own Tab stops and their own arrow keys, and are not part of the arrow-key ring.
+- **Announcements.** A polite live region says that the document loaded (type and page count), the page after you stop moving (never a flood while scrolling), the search result ("3 of 12" or "No matches") and a zoom you asked for (buttons, keys, gestures; not the automatic re-fit after a resize). All text is in `labels`, so it can be translated. Turn it off with `announcements={false}`.
+- **Page and slide names.** Every page is a `group` named "Page 3 of 12" (PowerPoint: "Slide 3 of 12"; an EPUB section keeps its "Section 2" region). Pages are deliberately not landmarks, so a 1,000-page document does not flood a screen reader's landmark list; the viewer is the one region. The PDF text layer stays readable, searchable and selectable.
+- **Images** get alt text from the file name, or from the `alt` prop / option (`alt=""` for a decorative image).
+- **Thumbnails** are a labelled listbox (one tab stop, <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>Enter</kbd> or <kbd>Space</kbd> to go to the page) and the current page is the selected option (`aria-selected`). The **outline** is an ARIA tree (`role="tree"`, `aria-expanded`, <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>←</kbd>/<kbd>→</kbd> to collapse and expand).
+- **Spreadsheets and CSV** are real grids (`role="grid"`, `aria-rowcount`, `aria-rowindex`); sheet tabs are a tablist with arrow-key movement and a labelled tab panel.
+- **Panels and focus.** Opening the find bar, thumbnails or outline from the toolbar moves focus into it; <kbd>Escape</kbd> closes it and puts focus back on the button (or the place you opened find from with <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd>). Nothing traps focus.
+- **Visible focus** on every control, drawn with the `--odv-focus` theme token. The colours of the default light and dark themes meet WCAG AA (text 4.5:1, controls 3:1); if you override `--odv-*` tokens, check your own contrast.
+- **Reduced motion and high contrast.** With `prefers-reduced-motion: reduce` the viewer stops smooth scrolling and transitions. In `forced-colors` mode (Windows high contrast) the focus ring, the pressed buttons, the current thumbnail and the current outline entry are drawn with system colours.
+- **PDF form fields** are native inputs: each has an accessible name (the field's tooltip or name), a required field is marked `aria-required`, a visible focus ring follows the theme, and <kbd>Tab</kbd> walks the fields in page order ([details](#pdf-forms)). Plain keys typed in a field are never viewer shortcuts; <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>P</kbd> and zoom still work there.
+- **Annotations:** highlights and notes are real buttons with accessible names, reachable with <kbd>Tab</kbd>; the selection menu has keyboard equivalents (<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> / <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>); the comment box is a labelled dialog that keeps <kbd>Tab</kbd> inside it, saves with <kbd>Enter</kbd>, closes with <kbd>Escape</kbd> and returns focus to the page ([details](#annotations-highlights-and-comments)).
+- **Watermarks** are `aria-hidden`, ignore the pointer and are never focusable, so they neither get read nor take focus.
+
+**Keyboard shortcuts**
+
+They work only while focus is inside the viewer (the toolbar, the document, a sidebar), never page-wide, and never while you type: keys typed into an input, textarea, select, editable content or a `role="textbox"` / `searchbox` / `combobox` / `spinbutton` widget (also inside a shadow root), and keys of an IME composition, are never taken. The exceptions are the combinations that are not typing and that a field would otherwise hand to the browser: <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>F</kbd>, <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>P</kbd> and <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + zoom keys also work with focus in a field (inside a PDF form, say), so printing prints the document and not the host page.
+
+Single-key shortcuts (<kbd>n</kbd>, <kbd>p</kbd>, <kbd>+</kbd>, <kbd>-</kbd>, <kbd>0</kbd>, <kbd>f</kbd>) can collide with speech-recognition and switch-access software, and with screen readers: in a screen reader's browse (virtual cursor) mode the screen reader takes these keys for its own navigation, so they only reach the viewer in focus mode (NVDA and JAWS switch to it automatically on form fields and widgets). Turn them all off with `keyboardShortcuts={false}` if that matters for your users.
+
+| Keys | Action |
+|---|---|
+| <kbd>PageDown</kbd> or <kbd>n</kbd> / <kbd>PageUp</kbd> or <kbd>p</kbd> | Next / previous page |
+| <kbd>→</kbd> / <kbd>←</kbd> | Next / previous page (in the document area) |
+| <kbd>Home</kbd> / <kbd>End</kbd> | First / last page (in the document area) |
+| <kbd>+</kbd> or <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom in / out / reset (also with <kbd>Ctrl</kbd>/<kbd>⌘</kbd>) |
+| <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>F</kbd> | Open find (or focus its field). Outside the viewer, or for a document that cannot be searched, the browser's own find runs |
+| <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>P</kbd> | Print the document |
+| <kbd>F</kbd> | Toggle fullscreen |
+| <kbd>Escape</kbd> | Close find, or the sidebar that has focus, and return focus to its button |
+| <kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd> in the toolbar | Move between toolbar buttons |
+| <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Home</kbd> <kbd>End</kbd> <kbd>Enter</kbd> in thumbnails / outline | Move / choose |
+
+Keys held with <kbd>Alt</kbd> (browser Back) or `Ctrl`/`⌘` (other than the ones above) are never taken.
+
+**Switching shortcuts off**
+
+```tsx
+<DocViewer source={file} pagination keyboardShortcuts={false} />   // React
+createViewer({ host, keyboardShortcuts: false })                    // core: handleKeyDown() then consumes nothing
+```
+
+With shortcuts off the viewer takes no key at all (the browser's find and print work as usual) and the toolbar no longer advertises them. The arrow-key movement inside the toolbar, thumbnails, outline and find field, and <kbd>Escape</kbd> inside the find field, are controls working as controls and stay.
+
+**Labelling the viewer**
+
+```tsx
+<DocViewer source={url} ariaLabel="Q3 financial report" />          // name of the viewer region
+<DocViewer source={photo} alt="A lighthouse at dusk" />              // alt text of an image document
+<DocViewer source={file} labels={{ documentLoaded: (type, n) => `${type} geöffnet, ${n} Seiten`, pageChanged: (p, t) => `Seite ${p} von ${t}` }} />
+```
+
+**Known limits**
+
+- A PDF is only as accessible as the file: a *tagged* PDF's structure (headings, lists, table cells, alt text of figures) is **not** exposed. The viewer shows pdf.js's text layer, which gives reading order by position and works with screen-reader browse mode, but it is not the PDF's tag tree. Scanned PDFs without a text layer are pictures.
+- Pages are drawn on a canvas; the text layer sits on top of it. Text inside images, canvases, and PowerPoint charts or shapes drawn as pictures has no text alternative unless the document supplies one.
+- Word, PowerPoint, EPUB and HTML content keeps the markup its engine produces; headings and lists come through, but the viewer cannot add structure the file lacks.
+- Some assistive technologies handle a thousand-page document's page regions slowly; use the outline and "go to page" for long files.
+- Custom toolbars (`renderToolbar`) and `toolbarExtra` controls are yours to make accessible; the built-in toolbar's roving focus only covers its own buttons.
+- Errors: the default error text is a `role="alert"`. With a custom `errorFallback` the viewer announces the error through its assertive live region instead; make sure your own UI does not also announce it.
 
 ---
 

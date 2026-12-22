@@ -18,6 +18,7 @@ export function PasswordPrompt({ reason, labels, onSubmit, onCancel }: PasswordP
   return (
     <form
       className="odv-pw"
+      aria-label={labels.passwordTitle}
       onSubmit={(e) => {
         e.preventDefault()
         onSubmit(value)

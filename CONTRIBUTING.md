@@ -207,6 +207,7 @@ git checkout -b fix/pptx-zero-slides     # or feat/…, docs/…, refactor/…, 
 | change how URLs/Files are loaded | `src/core/source.ts` |
 | add an option to `renderDocument()` / `<DocViewer>` | `src/core/types.ts` (types) → renderer → `src/react/DocViewer.tsx` (prop) → README |
 | change the toolbar | `src/react/Toolbar.tsx`, styles in `src/react/styles.ts` |
+| change keyboard shortcuts, focus or screen-reader announcements | shortcuts in `onKeyDown` of `src/react/DocViewer.tsx` and `handleKeyDown` in `src/core/viewer/controller.ts`; toolbar arrow keys in `src/react/Toolbar.tsx`; spoken messages in `src/react/useAnnouncements.ts` and `src/react/labels.ts`; thumbnail list `src/core/viewer/thumbnails.ts`; outline tree `src/core/viewer/outline.ts` |
 | change download/print | `src/core/viewer/download.ts`, `src/core/viewer/print.ts` |
 | change fillable PDF forms | which values a field has and how `setFormValues()` writes them: `src/core/renderers/pdf/forms.ts` (pure, tested in `test/unit/pdf-forms.test.ts`); reading the fields, `onFormChange` and saving: `src/core/renderers/pdf/form-session.ts`; how the page draws them: the annotation layer in `src/core/renderers/pdf/index.ts` and the input styles in `css.ts`; which bytes download/print use: `src/core/viewer/controller.ts` |
 | change highlights and comments | `src/core/annotate/` (see below); the PDF renderer only asks it for a layer per page (`src/core/renderers/pdf/index.ts`, search for `annot`) |
@@ -279,6 +280,32 @@ Tips:
   `z-index` in the document cannot cover them.
 - Name tests after the behaviour: `it('hides sheets flagged hidden in the workbook')`,
   not `it('works')`.
+
+### Accessibility checks
+
+Anything a user can see or press must also work with a keyboard and a screen reader. When you add or change UI:
+
+- **Name it.** Every button, input and region needs an accessible name (`aria-label` or visible text). A new string
+  goes through `src/core/messages.ts` (text a renderer puts on the page) or `src/react/labels.ts` (text in the toolbar,
+  find bar, announcements), never as a hard-coded English literal, so it can be translated. Add it to the README tables.
+- **Make it reachable.** Use a real `<button>`; if it is a custom widget, give it a role, a roving tab index and arrow
+  keys (copy the toolbar in `src/react/Toolbar.tsx` or the thumbnail list in `src/core/viewer/thumbnails.ts`).
+- **Keep shortcuts scoped.** A shortcut may only fire while focus is inside the viewer, never on `document`, and never
+  while the user types in a field. Add it next to the others in `DocViewer.tsx` / `controller.ts`, and make sure
+  `keyboardShortcuts={false}` still turns it off.
+- **Colour from the accent.** Accent used as text, as a fill under white text, or as a focus ring comes from `ACCENT_TEXT`, `ACCENT_STRONG` and `FOCUS_RING` in `src/core/accent.ts` (they follow the integrator's `--odv-accent` and still reach AA contrast); don't hard-code a blue.
+- **Show focus** with the `--odv-focus` token and `:focus-visible`, use theme colours that pass WCAG AA (text 4.5:1,
+  controls 3:1), and don't depend on `box-shadow` alone (it disappears in Windows high-contrast mode: add a
+  `@media (forced-colors: active)` rule).
+- **Test it.** `test/browser/a11y.axe.test.ts` runs [axe-core](https://github.com/dequelabs/axe-core) on the viewer for
+  every format (add yours to its `CASES`; the test fails on any violation). `test/browser/a11y.keyboard.test.ts` presses
+  real keys in a real engine, and `test/dom/a11y.viewer.test.tsx` / `a11y.core.test.ts` cover the same fast, without a
+  browser. Try it yourself too: unplug the mouse, use <kbd>Tab</kbd> and the arrow keys, and turn on VoiceOver (macOS,
+  <kbd>⌘</kbd>+<kbd>F5</kbd>) or NVDA (Windows).
+
+```bash
+pnpm exec vitest run --project browser --browser.name=chromium test/browser/a11y.axe.test.ts
+```
 
 ### Running the tests
 

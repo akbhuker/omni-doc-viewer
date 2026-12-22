@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { ViewerSearchState } from '../core/viewer/types'
+import { isComposingEvent } from '../core/viewer/keys'
 import { Icon } from './icons'
 
 export interface SearchBarLabels {
@@ -40,6 +41,11 @@ export interface SearchBarProps {
   labels?: Partial<SearchBarLabels>
   /** Debounce for typing, in ms. Default 200. */
   debounceMs?: number
+  /**
+   * Make the match counter a polite live region so a screen reader hears "3 / 12". Turn it off when something else
+   * (the viewer's own live region) already announces the result. Default `true`.
+   */
+  liveCount?: boolean
 }
 
 /** Find-in-document bar: debounced input, match counter, next/prev, close. */
@@ -53,6 +59,7 @@ export function SearchBar({
   autoFocus = true,
   labels,
   debounceMs = 200,
+  liveCount = true,
 }: SearchBarProps): ReactElement {
   const t = { ...DEFAULT_SEARCH_LABELS, ...labels }
   const [draft, setDraft] = useState(state.query)
@@ -93,6 +100,8 @@ export function SearchBar({
           schedule(e.target.value)
         }}
         onKeyDown={(e) => {
+          // Enter / Escape that confirm or cancel an IME composition are not "search" and "close".
+          if (isComposingEvent(e.nativeEvent)) return
           if (e.key === 'Enter') {
             e.preventDefault()
             clearTimeout(timer.current)
@@ -115,7 +124,9 @@ export function SearchBar({
             aria-label={t.matchCase}
             title={t.matchCase}
           >
-            <span aria-hidden="true">Aa</span>
+            <span aria-hidden="true" className="odv-sb-glyph odv-sb-case" data-glyph="Aa">
+              <span className="odv-sb-glyph-text">Aa</span>
+            </span>
           </button>
           <button
             type="button"
@@ -125,11 +136,13 @@ export function SearchBar({
             aria-label={t.wholeWord}
             title={t.wholeWord}
           >
-            <span aria-hidden="true" className="odv-sb-word">ab</span>
+            <span aria-hidden="true" className="odv-sb-glyph odv-sb-word" data-glyph="ab">
+              <span className="odv-sb-glyph-text">ab</span>
+            </span>
           </button>
         </>
       )}
-      <span className={`odv-sb-count${showCount && !state.total ? ' is-empty' : ''}`} aria-live="polite">
+      <span className={`odv-sb-count${showCount && !state.total ? ' is-empty' : ''}`} aria-live={liveCount ? 'polite' : undefined}>
         {state.status === 'searching' ? '…' : count}
       </span>
       <button
