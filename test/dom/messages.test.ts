@@ -144,6 +144,7 @@ describe('renderer messages', () => {
       container,
       source: file(tiff, 's.tif'),
       messages: { pageLabel: DE.pageLabel, tiffPageImage: DE.tiffPageImage, tiffUnsupportedCompression: DE.tiffUnsupportedCompression },
+      tiff: { worker: false }, // no Worker in this project; the dom-worker project runs it through the worker too
       onWarning: (w) => warnings.push(w.message),
     })
     expect(result.pages!.map((p) => p.getAttribute('aria-label'))).toEqual(['[de] Page 1', '[de] Page 2'])
@@ -165,6 +166,7 @@ describe('renderer messages', () => {
       source: file(tiff, 's.tif'),
       messages: { pageLabel: DE.pageLabel, tiffPrintFailed: DE.tiffPrintFailed },
     })
+    await result.preparePrint!()
     const html = result.getPrintHtml!()
     expect(html).toContain('alt="[de] Page 1"')
     expect(html).toContain('<p>[de] Page 2 could not be decoded.</p>')

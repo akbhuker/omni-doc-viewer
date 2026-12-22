@@ -14,6 +14,7 @@ import { rangeServer } from './test/helpers/range-server.ts'
 const PERF_FILES = [
   'test/browser/office.perf.test.ts', // 300-page DOCX / 200-slide PPTX: lazy layout vs. full layout
   'test/browser/xlsx-worker.test.ts', // the page keeps painting while a big workbook opens (longest frame gap)
+  'test/browser/tiff-worker.perf.test.ts', // the page keeps painting while a big TIFF page decodes (longest timer / frame gap)
   'test/browser/xlsx-fontstyle.test.ts', // 100k x 10 styled sheet: scan and per-scroll cost
   'test/browser/xlsx-excel.test.ts', // 100k styled rows: per-scroll cost
   'test/browser/pdf.range.test.ts', // 94 MB PDF fetched in pieces: many big transfers that would load the machine for the files running next to it
@@ -55,7 +56,7 @@ const browserSettings = () => ({
  * Test projects:
  *  - unit:    pure functions, Node environment (detection, parsers, indexes)
  *  - dom:     renderers / viewer controller / React components in happy-dom
- *  - dom-worker: the spreadsheet-related dom tests again, with a Worker stand-in (messages instead of direct calls)
+ *  - dom-worker: the spreadsheet- and TIFF-related dom tests again, with a Worker stand-in (messages instead of direct calls)
  *  - browser: real engines (pdf.js, docx-preview, SheetJS, pptx-preview) in
  *             headless Chromium, Firefox and WebKit (Safari's engine). Run with
  *             `pnpm test:browser` after `pnpm exec playwright install chromium firefox webkit`
@@ -88,12 +89,13 @@ export default defineConfig({
         },
       },
       {
-        // The spreadsheet-related dom tests again, with a Worker stand-in so the engine is reached over messages.
+        // The spreadsheet- and TIFF-related dom tests again, with a Worker stand-in so the engine is reached over messages.
         test: {
           name: 'dom-worker',
           environment: 'happy-dom',
           include: [
             'test/dom/xlsx*.test.ts',
+            'test/dom/tiff*.test.ts',
             'test/dom/print.test.ts',
             'test/dom/gettext.test.ts',
             'test/dom/render.test.ts',

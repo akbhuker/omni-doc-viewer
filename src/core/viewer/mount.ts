@@ -610,7 +610,7 @@ export function mountViewer(container: HTMLElement, initial: MountOptions = {}):
   /** What makes the document load again: the same things as the React component (callbacks are not among them). */
   function computeLoadKey(): string {
     return [
-      tuningKey({ pdf: opts.pdf, pptx: opts.pptx, docx: opts.docx, csv: opts.csv, xlsx: opts.xlsx, html: opts.html, code: opts.code, limits: opts.limits }),
+      tuningKey({ pdf: opts.pdf, pptx: opts.pptx, docx: opts.docx, csv: opts.csv, xlsx: opts.xlsx, tiff: opts.tiff, html: opts.html, code: opts.code, limits: opts.limits }),
       messagesKey(opts.labels),
       String(opts.type ?? ''),
       String(opts.theme ?? ''),
@@ -677,7 +677,7 @@ export function mountViewer(container: HTMLElement, initial: MountOptions = {}):
     if (fresh || newSource) appliedAnnotations = annotationsKey(opts.annotations)
     loadedKey = key
     loadedSource = opts.source
-    const { pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, labels: messages, type, annotate, alt } = opts
+    const { pdf, pptx, docx, csv, xlsx, tiff, html, code, limits, fetchOptions, theme, renderers, fallback, labels: messages, type, annotate, alt } = opts
     // Unless the app supplies `pdf.password`, an encrypted PDF asks the user through an inline form.
     // Without the overlay there is nowhere to show the form, so an encrypted PDF takes the normal error path instead.
     const pdfWithPrompt = pdf?.password || opts.statusOverlay === false ? pdf : { ...pdf, password: promptForPassword }
@@ -691,6 +691,7 @@ export function mountViewer(container: HTMLElement, initial: MountOptions = {}):
       docx,
       csv,
       xlsx,
+      tiff,
       html,
       code,
       limits,

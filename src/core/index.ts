@@ -110,6 +110,7 @@ export {
   type DocxTuning,
   type CsvTuning,
   type XlsxTuning,
+  type TiffTuning,
   type PdfTuning,
   type PdfRangeLoading,
   type RangeSource,

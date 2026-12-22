@@ -109,6 +109,7 @@ export interface RenderTuning {
   docx?: DocxTuning
   csv?: CsvTuning
   xlsx?: XlsxTuning
+  tiff?: TiffTuning
   html?: HtmlTuning
   code?: CodeTuning
   /** Safety limits for archive-based formats (see {@link ArchiveLimits}). */
@@ -181,6 +182,18 @@ export interface XlsxTuning {
    */
   worker?: boolean
   /** URL of the spreadsheet worker script, for bundlers that cannot resolve the bundled one (`omni-doc-viewer/dist/xlsx.worker.standalone.js`, hosted by you). */
+  workerSrc?: string
+}
+
+/** TIFF options. */
+export interface TiffTuning {
+  /**
+   * Decode the pages in a Web Worker, so a big scan never freezes the page. Default `true`. When no worker can
+   * start (blocked by a CSP, a bundler that does not emit it, `file://`), the pages are decoded on the page and a
+   * `tiff/worker-fallback` warning says why. `false` always decodes on the page.
+   */
+  worker?: boolean
+  /** URL of the TIFF worker script, for bundlers that cannot resolve the bundled one (`omni-doc-viewer/dist/tiff.worker.standalone.js`, hosted by you). */
   workerSrc?: string
 }
 
@@ -500,11 +513,17 @@ export interface RenderResult {
    * Complete printable HTML, for renderers whose live DOM is only a window
    * onto the data (virtualized tables). Must be escaped/safe markup. When
    * absent, the rendered DOM is printed.
+   *
+   * For TIFF, await {@link RenderResult.preparePrint} first: pages that are not on screen are decoded
+   * (in the worker) by it, and print as a "could not be decoded" note otherwise. The prepared pages are
+   * let go right after the markup is built, so every print awaits `preparePrint()` again.
    */
   getPrintHtml?(): string
   /**
    * Resolves once {@link RenderResult.getPrintHtml} has all it needs. For renderers whose data
-   * arrives in the background (a big spreadsheet); the viewer awaits it before printing.
+   * arrives in the background (a big spreadsheet) or is decoded on demand (TIFF pages); the viewer
+   * awaits it before printing. Overlapping calls share one run. Call it before every
+   * `getPrintHtml()` when you print yourself.
    */
   preparePrint?(): Promise<void>
   /**

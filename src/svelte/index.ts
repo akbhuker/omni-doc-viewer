@@ -23,6 +23,7 @@ export {
   type DocxTuning,
   type CsvTuning,
   type XlsxTuning,
+  type TiffTuning,
   type HtmlTuning,
   type CodeTuning,
   type ArchiveLimits,

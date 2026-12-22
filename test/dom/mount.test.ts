@@ -235,6 +235,17 @@ describe('mountViewer (the shell shared by Vue, Svelte and the element)', () => 
     m.destroy()
   })
 
+  it('passes the tiff tuning on to the load and loads again when its values change', async () => {
+    const m = mountViewer(host(), { source: bytes, tiff: { worker: false } })
+    await vi.waitFor(() => expect(fake.impl).toHaveBeenCalledTimes(1))
+    expect((fake.impl.mock.calls[0]![0] as any).tiff).toEqual({ worker: false })
+    m.update({ source: bytes, tiff: { worker: false } }) // a new object with the same values
+    expect(fake.impl).toHaveBeenCalledTimes(1)
+    m.update({ source: bytes, tiff: { worker: true } })
+    await vi.waitFor(() => expect(fake.impl).toHaveBeenCalledTimes(2))
+    m.destroy()
+  })
+
   it('reports the controller through onController and with null at the end', async () => {
     const seen: unknown[] = []
     const m = mountViewer(host(), { source: bytes, onController: (c) => seen.push(c) })

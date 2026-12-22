@@ -90,7 +90,9 @@ omni-doc-viewer/
 │  │     │                     #     the theme's surface colour (surface.ts), frozen panes (frozen.ts),
 │  │     │                     #     hyperlinks (links.ts), all-sheet search (search.ts)
 │  │     ├─ pptx/              #     pptx-preview + our EMF/WMF + placeholder fixes
-│  │     ├─ tiff.ts            #     utif2 — lazily decoded canvas per page (+ our own IFD reader)
+│  │     ├─ tiff/              #     utif2 in a Web Worker — lazily decoded canvas per page (index.ts); our own IFD reader and
+│  │     │                     #     every safety limit (scan.ts); the engine that decodes (host.ts), the page/worker conversation
+│  │     │                     #     (protocol.ts), starting the worker or falling back to the page (engine.ts), the worker entry (tiff.worker.ts)
 │  │     ├─ epub.ts            #     JSZip + DOMPurify, no network, one page per chapter
 │  │     ├─ rtf/               #     built-in RTF parser + DOM builder
 │  │     ├─ image.ts, text.ts, markdown.ts, csv.ts
@@ -487,23 +489,42 @@ pnpm exec vitest run --project dom test/dom/element.test.ts
 pnpm exec vitest run --project browser --browser.name=chromium test/browser/element.test.ts
 ```
 
-Spreadsheets run in a Web Worker (`src/core/renderers/xlsx/xlsx.worker.ts`), so `pnpm test`
-also runs the spreadsheet dom tests a second time with a stand-in `Worker` (the `dom-worker`
-project in `vitest.config.ts`, which proves the page and the engine talk correctly over
-messages). If you changed that area, also build and run the browser test that loads the
-built `dist/` the way a bundler would:
+Spreadsheets run in a Web Worker (`src/core/renderers/xlsx/xlsx.worker.ts`) and so do TIFFs
+(`src/core/renderers/tiff/tiff.worker.ts`), so `pnpm test` also runs the spreadsheet and TIFF dom
+tests a second time with a stand-in `Worker` (the `dom-worker` project in `vitest.config.ts`,
+which proves the page and the engine talk correctly over messages). If you changed that area,
+also build and run the browser tests that load the built `dist/` the way a bundler would:
 
 ```bash
 pnpm build
 pnpm exec vitest run --project browser test/browser/xlsx-worker.dist.test.ts   # skipped when dist/ is missing
+pnpm exec vitest run --project browser test/browser/tiff-worker.dist.test.ts
+pnpm exec vitest run test/unit/tiff-worker-bundle.test.ts                      # what the built TIFF worker may and may not contain
 ```
+
+The TIFF worker is built differently from the spreadsheet one on purpose: it has utif2 *inside*
+`dist/tiff.worker.js` (no `import` left), because utif2 is a CommonJS package and Vite's dev
+server hands a worker to the browser as it is. `test/unit/tiff-worker-bundle.test.ts` guards that.
+When you touch the TIFF renderer, remember three rules: the page never imports utif2 for the
+worker path (everything that decodes lives in `host.ts` and `scan.ts`, which must not touch the
+DOM); every safety limit stays in `scan.ts`, so it holds in the worker and on the page alike; and
+a worker that cannot start must fall back to decoding on the page with a `tiff/worker-fallback`
+warning (`test/unit/tiff-engine.test.ts` and `test/dom/tiff-worker.test.ts` cover this).
+
+Timing tests (`test/browser/*.perf.test.ts`, `xlsx-worker.test.ts`) are listed in `PERF_FILES` in
+`vitest.config.ts` and run alone, one engine at a time, because they measure how long the page is
+blocked: `pnpm exec vitest run --project browser-perf --browser.name=chromium test/browser/tiff-worker.perf.test.ts`.
+They compare the worker with a control (the same file decoded on the page, in the same test) and
+assert only ratios, never fixed milliseconds, so a slow machine cannot make them fail by itself.
+The big TIFF they use (`test/fixtures/generated/big.tiff`, 6000 x 6000 pixels) comes from
+`makeBigTiff` in `scripts/lib/samples.mjs`: run `pnpm fixtures` once to create it.
 
 That test runs inside this repo, where Vite does not pre-bundle the library, so it cannot see how a
 consumer's app behaves. If you touched how the worker is built or found (`tsup.config.ts`,
 `engine.ts`, `xlsx.worker.ts`), also try it the way a user would: `pnpm pack`, install the `.tgz`
-into a throw-away Vite app (outside this repo), open an `.xlsx` with `createViewer` and watch for the
-`xlsx/worker-fallback` warning, in `vite` (dev) and in `vite build` + `vite preview`. Do it on Vite 8
-and on an older one (for example 7): they behave differently (see README → *The spreadsheet worker*).
+into a throw-away Vite app (outside this repo), open an `.xlsx` (and a `.tiff`) with `createViewer` and watch for the
+`xlsx/worker-fallback` (`tiff/worker-fallback`) warning, in `vite` (dev) and in `vite build` + `vite preview`. Do it on Vite 8
+and on an older one (for example 7): they behave differently (see README → *The spreadsheet worker* and *The TIFF worker*).
 
 CI runs exactly these on every pull request (on Node 22 and 24), plus a
 production-dependency security audit (`pnpm audit --prod --audit-level=high`).
@@ -703,6 +724,7 @@ to store or renew. One-time setup on npmjs.com: package **omni-doc-viewer** →
 | `pnpm verify` passes locally but CI fails on lint | CI uses the same command; check you're on Node ≥ 20 and ran `pnpm install` after pulling (the lint config may have changed). |
 | pdf.js "worker" errors in the demo | Vite resolves the worker automatically; if you changed how it's resolved, see README → *The pdf.js worker*. |
 | `xlsx/worker-fallback` warning in the demo or your app | The spreadsheet worker did not start; the warning's `details.reason` says why. See README → *The spreadsheet worker*. |
+| `tiff/worker-fallback` warning in the demo or your app | The TIFF worker did not start; the warning's `details.reason` says why. See README → *The TIFF worker*. |
 | Windows: line-ending noise in diffs | `git config core.autocrlf input`. |
 
 ---

@@ -37,6 +37,7 @@ import type {
   RenderMeta,
   RenderTuning,
   RenderWarning,
+  TiffTuning,
   WatermarkOptions,
   XlsxTuning,
 } from '../core/types'
@@ -69,7 +70,7 @@ export interface DocViewerProps extends RenderTuning {
 /** What a template ref to `<DocViewer>` exposes: the controller methods (`goToPage()`, `search()`, `print()`, ...). */
 export type DocViewerInstance = ComponentPublicInstance & ViewerApi
 
-const TUNING = ['pdf', 'pptx', 'docx', 'csv', 'xlsx', 'html', 'code', 'limits'] as const
+const TUNING = ['pdf', 'pptx', 'docx', 'csv', 'xlsx', 'tiff', 'html', 'code', 'limits'] as const
 
 /**
  * Client-side document viewer for PDF / DOCX / XLSX / PPTX / images / text.
@@ -111,6 +112,7 @@ export const DocViewer = defineComponent({
     docx: Object as PropType<DocxTuning>,
     csv: Object as PropType<CsvTuning>,
     xlsx: Object as PropType<XlsxTuning>,
+    tiff: Object as PropType<TiffTuning>,
     html: Object as PropType<HtmlTuning>,
     code: Object as PropType<CodeTuning>,
     limits: Object as PropType<ArchiveLimits>,
@@ -157,6 +159,7 @@ export const DocViewer = defineComponent({
       docx: toRaw(props.docx),
       csv: toRaw(props.csv),
       xlsx: toRaw(props.xlsx),
+      tiff: toRaw(props.tiff),
       html: toRaw(props.html),
       code: toRaw(props.code),
       limits: toRaw(props.limits),

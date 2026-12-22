@@ -3,6 +3,7 @@ import { DEFAULT_MESSAGES, resolveMessages, messagesKey } from '../../src/core/m
 import * as core from '../../src/core'
 import { DE } from '../helpers/messages'
 import { scanTiff } from '../../src/core/renderers/tiff'
+import { problemText } from '../../src/core/renderers/tiff/scan'
 import { makeTiff } from '../helpers/tiff-fixtures'
 
 describe('RenderMessages', () => {
@@ -48,8 +49,8 @@ describe('RenderMessages', () => {
   it('keeps TIFF page problems English for warnings and translatable for display', () => {
     const page = scanTiff(makeTiff([{ width: 10, height: 10, extra: [[284, 3, 1, 2]] }])).pages[0]!
     expect(page.error).toBe('Planar (separate-plane) TIFF is not supported.')
-    expect(page.problem!(DE)).toBe('[de] Planar (separate-plane) TIFF is not supported.')
+    expect(problemText(page.problem!, DE)).toBe('[de] Planar (separate-plane) TIFF is not supported.')
     const jpeg2000 = scanTiff(makeTiff([{ width: 10, height: 10, extra: [[259, 3, 1, 34712]] }])).pages[0]!
-    expect(jpeg2000.problem!(DE)).toBe('[de] Unsupported TIFF compression (34712).')
+    expect(problemText(jpeg2000.problem!, DE)).toBe('[de] Unsupported TIFF compression (34712).')
   })
 })
