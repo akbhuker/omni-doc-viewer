@@ -41,6 +41,12 @@ export interface UseViewerInput extends RenderTuning {
   theme?: 'light' | 'dark' | 'auto'
   initialZoom?: number | 'fit-width' | 'auto'
   gestures?: boolean
+  /** Alternative text of an image document. Changing it reloads the document. */
+  alt?: string
+  /** Keyboard shortcuts of the controller's `handleKeyDown()`. Default `true`. */
+  keyboardShortcuts?: boolean
+  /** A zoom the user asked for (see `ViewerOptions.onUserZoom`). */
+  onUserZoom?: (zoom: number) => void
   /** Translations for what the renderers print on the page. Compared by value; a change reloads the document. */
   messages?: Partial<RenderMessages>
 }
@@ -115,6 +121,8 @@ export function useViewer(input: UseViewerInput): {
         initialViewMode,
         initialZoom: previous ? previous.getState().zoom : initialZoom,
         gestures,
+        keyboardShortcuts: latest.current.keyboardShortcuts,
+        onUserZoom: (z) => latest.current.onUserZoom?.(z),
         onLoad: (m) => latest.current.onLoad?.(m),
         onError: (e) => latest.current.onError?.(e),
         onWarning: (w) => latest.current.onWarning?.(w),
@@ -134,14 +142,14 @@ export function useViewer(input: UseViewerInput): {
       createdFor.current = { pagination }
       controller.subscribe(setState)
     }
-    const { pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate } = latest.current
+    const { pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate, alt } = latest.current
     // The `annotations` prop is the list for a document: handed over with the first load of each source (the viewer
     // clears its own list for a new source), not with a reload for other reasons, which keeps what the user did.
     appliedSource.current = source
     if (newSource) appliedAnnotations.current = annotationsKey(latest.current.annotations)
     controller
       .load(source, {
-        type, pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate,
+        type, pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate, alt,
         ...(newSource && latest.current.annotations !== undefined ? { annotations: latest.current.annotations } : {}),
       })
       .catch(() => {
@@ -149,7 +157,7 @@ export function useViewer(input: UseViewerInput): {
     })
     // `key` stands in for pdf/pptx/docx (compared by value); callbacks are read via `latest`.
     // initialZoom/gestures are read when the controller is created.
-  }, [hostRef, stageRef, source, type, key, msgKey, annotateKey, pagination, initialViewMode, theme, initialZoom, gestures, latest])
+  }, [hostRef, stageRef, source, type, key, msgKey, annotateKey, input.alt, pagination, initialViewMode, theme, initialZoom, gestures, latest])
 
   // A watermark change repaints the overlays in place; it never reloads the document.
   const watermarkKey = JSON.stringify(input.watermark ?? null)

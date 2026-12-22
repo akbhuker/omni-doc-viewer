@@ -6,6 +6,7 @@ import { canLinkToSource, downloadDocument } from './download'
 import { printDocument } from './print'
 import { readSelection, trackSelection, type SelectionContext } from './selection'
 import { createStore } from './store'
+import { isComposingEvent, isTypingEvent } from './keys'
 import { createWatermarkManager } from './watermark'
 import { cloneAnnotation, invalidWarning, parseAnnotationList, parseAnnotationsLoose } from '../annotate/model'
 import type { Annotation, AnnotationTool } from '../annotate/types'
@@ -52,11 +53,12 @@ function findScrollParent(el: HTMLElement): HTMLElement | null {
   return null
 }
 
-/** True for a form field or editable element, where plain keys are for typing. */
-function isTypingTarget(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null
-  return !!el && (el.isContentEditable === true || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))
+/** True when the user asked the system for less motion: scrolling then jumps instead of gliding. */
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
+
+const NOT_A_PAGE_REGION = new Set(['IMG', 'CANVAS', 'VIDEO', 'AUDIO', 'IFRAME', 'TABLE'])
 
 function normalizeRotation(deg: number): Rotation {
   return ((((deg % 360) + 360) % 360) as Rotation)
@@ -228,6 +230,22 @@ export function createViewer(options: ViewerOptions): ViewerController {
     pages.forEach((el) => observer!.observe(el))
   }
 
+  /**
+   * Give each page element a name a screen reader can read ("Page 3 of 12", "Slide 3 of 12") as a `group`, not a
+   * landmark: a long document would otherwise have hundreds of landmarks. A name the renderer chose itself (an EPUB
+   * section) is kept; the plain "Page N" some renderers set (with a `region` role) is made more specific.
+   */
+  function labelPages(messages: ReturnType<typeof resolveMessages>, type: string): void {
+    const total = pages.length
+    pages.forEach((el, i) => {
+      if (NOT_A_PAGE_REGION.has(el.tagName)) return
+      const existing = el.getAttribute('aria-label')
+      if (existing && existing !== messages.pageLabel(i + 1)) return
+      el.setAttribute('role', 'group')
+      el.setAttribute('aria-label', type === 'pptx' ? messages.slideOfLabel(i + 1, total) : messages.pageOfLabel(i + 1, total))
+    })
+  }
+
   function emitPageChange(): void {
     const s = state()
     if (s.status === 'loaded') options.onPageChange?.(s.page, s.pageCount)
@@ -311,6 +329,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
       capabilities: { ...NO_CAPABILITIES },
       type: overrides?.type ?? options.type,
       meta: undefined,
+      filename: undefined,
     })
     if (fitMode) applyZoom()
 
@@ -353,6 +372,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
           if (!controller.signal.aborted && !destroyed) options.onFormChange?.(values)
         },
         styleNonce: options.styleNonce,
+        alt: overrides?.alt ?? options.alt,
         messages: resolveMessages(options.messages, overrides?.messages),
       })
       if (controller.signal.aborted || destroyed) {
@@ -366,10 +386,12 @@ export function createViewer(options: ViewerOptions): ViewerController {
       pendingAnnotations = undefined
       if (r.getAnnotations) annotationCache = r.getAnnotations() // what the renderer kept after validating the list
       watermark.attach(pages, host)
+      labelPages(resolveMessages(options.messages, overrides?.messages), r.type)
       store.set({
         status: 'loaded',
         type: r.meta.type,
         meta: r.meta,
+        filename: r.filename,
         page: 1,
         pageCount: Math.max(pages.length || r.meta.pageCount || 1, 1),
         capabilities: {
@@ -428,7 +450,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
         // Scroll by the delta between the page top and the viewport top;
         // `scrollIntoView` is unreliable inside nested flex/zoom layouts.
         const delta = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-        scroller.scrollTo?.({ top: scroller.scrollTop + delta, behavior: 'smooth' })
+        scroller.scrollTo?.({ top: scroller.scrollTop + delta, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
       }
     } else {
       scroller?.scrollTo?.({ top: 0, left: 0 })
@@ -509,9 +531,18 @@ export function createViewer(options: ViewerOptions): ViewerController {
     fitObserver.observe(scroller)
   }
 
+  /** A zoom the user asked for (button, key, gesture, `setZoom()`), as opposed to a re-fit after a resize. */
+  function userZoom(change: () => void): void {
+    const before = state().zoom
+    change()
+    if (state().zoom !== before) options.onUserZoom?.(state().zoom)
+  }
+
   function setZoom(z: number): void {
-    fitMode = null
-    applyZoomValue(z)
+    userZoom(() => {
+      fitMode = null
+      applyZoomValue(z)
+    })
   }
 
   function applyZoomValue(z: number): void {
@@ -524,8 +555,10 @@ export function createViewer(options: ViewerOptions): ViewerController {
   }
 
   function fitWidth(): void {
-    fitMode = 'fit-width'
-    refit()
+    userZoom(() => {
+      fitMode = 'fit-width'
+      refit()
+    })
     observeFit()
   }
 
@@ -570,7 +603,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
       if (pointers.size === 2) {
         pinchStart = { distance: distance(), zoom: state().zoom }
         swipeStart = undefined
-      } else if (pointers.size === 1 && e.pointerType !== 'mouse' && !isTypingTarget(e.target)) {
+      } else if (pointers.size === 1 && e.pointerType !== 'mouse' && !isTypingEvent(e)) {
         // (not in a form field: a drag there selects its text)
         swipeStart = { x: e.clientX, y: e.clientY, id: e.pointerId }
       }
@@ -916,6 +949,11 @@ export function createViewer(options: ViewerOptions): ViewerController {
     },
 
     handleKeyDown(e) {
+      if (options.keyboardShortcuts === false) return false
+      // An IME composition owns its keys; and a key typed into a field is text, not a shortcut (the caller may
+      // hand us every key press that bubbles up from inside the viewer, fields included).
+      if (isComposingEvent(e)) return false
+      const typing = isTypingEvent(e)
       if (e.ctrlKey || e.metaKey) {
         // Ctrl/Cmd + / = zoom in, - out, 0 reset; everything else is the browser's.
         if (e.altKey || !state().capabilities.zoom) return false
@@ -927,15 +965,20 @@ export function createViewer(options: ViewerOptions): ViewerController {
         return true
       }
       // Alt+←/→ is browser history; never steal it.
-      if (e.altKey) return false
-      // Arrow, Page and Home/End keys inside a form field are for editing it.
-      if (isTypingTarget(e.target)) return false
+      // Arrow, Page and Home/End keys inside a form field (or any text widget) are for editing it.
+      if (e.altKey || typing) return false
       const total = state().pageCount
+      const canZoom = state().capabilities.zoom
       let handled = true
       if (e.key === 'ArrowRight' || e.key === 'PageDown') goToPage(state().page + 1)
       else if (e.key === 'ArrowLeft' || e.key === 'PageUp') goToPage(state().page - 1)
       else if (e.key === 'Home') goToPage(1)
       else if (e.key === 'End') goToPage(total)
+      else if (e.key === 'n' && !e.shiftKey && total > 1) goToPage(state().page + 1)
+      else if (e.key === 'p' && !e.shiftKey && total > 1) goToPage(state().page - 1)
+      else if ((e.key === '+' || e.key === '=') && canZoom) controller.zoomIn()
+      else if (e.key === '-' && !e.shiftKey && canZoom) controller.zoomOut()
+      else if (e.key === '0' && !e.shiftKey && canZoom) controller.resetZoom()
       else handled = false
       if (handled) e.preventDefault()
       return handled

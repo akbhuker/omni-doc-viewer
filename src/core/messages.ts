@@ -17,6 +17,12 @@ export interface RenderMessages {
 
   /** Accessible name of one page (PDF, TIFF, thumbnails, print). */
   pageLabel: (page: number) => string
+  /** Accessible name of one page in a viewer that knows the page count ("Page 3 of 12"). */
+  pageOfLabel: (page: number, total: number) => string
+  /** Accessible name of one slide in a viewer that knows the slide count ("Slide 3 of 12"). */
+  slideOfLabel: (slide: number, total: number) => string
+  /** Accessible name of the page-thumbnail list. */
+  thumbnailsLabel: string
   /** Accessible name of one EPUB section. */
   sectionLabel: (section: number) => string
 
@@ -94,6 +100,9 @@ export interface RenderMessages {
 
 export const DEFAULT_MESSAGES: RenderMessages = {
   pageLabel: (page) => `Page ${page}`,
+  pageOfLabel: (page, total) => `Page ${page} of ${total}`,
+  slideOfLabel: (slide, total) => `Slide ${slide} of ${total}`,
+  thumbnailsLabel: 'Page thumbnails',
   sectionLabel: (section) => `Section ${section}`,
 
   rowsShown: (shown, total, locale) => `Showing first ${shown.toLocaleString(locale)} of ${total.toLocaleString(locale)} rows`,

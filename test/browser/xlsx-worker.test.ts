@@ -287,7 +287,12 @@ describe('when no worker can run', () => {
 
 /** Everything a user can see or take from a rendered workbook, as plain data. */
 async function snapshot(result: RenderResult, container: HTMLElement) {
-  const html = () => container.querySelector('.odv-xlsx')!.innerHTML.replace(/odv-cell-\d+-/g, 'odv-cell-')
+  // Per-viewer id counters (cells, sheet tabs/panel) differ between the two viewers; the markup must not.
+  const html = () =>
+    container
+      .querySelector('.odv-xlsx')!
+      .innerHTML.replace(/odv-cell-\d+-/g, 'odv-cell-')
+      .replace(/odv-xlsx-\d+-/g, 'odv-xlsx-')
   const first = html()
   const search = await result.search!.search('apple')
   const hits = search.matches.map((m) => m.page)

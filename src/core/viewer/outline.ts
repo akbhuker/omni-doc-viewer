@@ -1,4 +1,5 @@
 import { ensureStyles } from '../styles'
+import { ACCENT_TEXT, FOCUS_RING } from '../accent'
 import type { OutlineItem } from '../types'
 import type { ViewerController } from './types'
 
@@ -18,6 +19,11 @@ export interface OutlineTreeOptions {
 export interface OutlineTree {
   /** Rebuild from the controller's current document. */
   refresh(): void
+  /**
+   * Move keyboard focus into the tree (the entry for the current page, else the first). When the entries are still
+   * being read, focus moves as soon as they are there.
+   */
+  focus(): void
   destroy(): void
 }
 
@@ -32,8 +38,8 @@ const OUTLINE_CSS = `
 .odv-ol-row{display:flex;align-items:center;gap:2px;min-height:28px;box-sizing:border-box;border-radius:6px;cursor:pointer;
   padding:2px 6px 2px calc(2px + (var(--odv-ol-level,1) - 1) * 14px);color:var(--odv-fg-muted,#48484a)}
 .odv-ol-row:hover{background:var(--odv-toolbar-hover,#ececef);color:var(--odv-fg,#1d1d1f)}
-.odv-ol-item:focus-visible>.odv-ol-row{box-shadow:0 0 0 2px var(--odv-accent,#3b82f6)}
-.odv-ol-item[aria-current]>.odv-ol-row{background:var(--odv-accent-ring,rgba(59,130,246,.18));color:var(--odv-accent,#1d4ed8);font-weight:650}
+.odv-ol-item:focus-visible>.odv-ol-row{outline:2px solid ${FOCUS_RING};outline-offset:-2px}
+.odv-ol-item[aria-current]>.odv-ol-row{background:var(--odv-accent-ring,rgba(59,130,246,.18));color:${ACCENT_TEXT};font-weight:650}
 .odv-ol-item.is-label>.odv-ol-row{cursor:default}
 .odv-ol-toggle{flex:0 0 16px;display:inline-flex;align-items:center;justify-content:center;height:20px;border-radius:4px;
   color:var(--odv-fg-muted,#6b6b70)}
@@ -43,6 +49,11 @@ const OUTLINE_CSS = `
 .odv-ol-toggle.has-children:hover{background:var(--odv-toolbar-active,#e0e0e4)}
 .odv-ol-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .odv-ol-item[data-odv-url]>.odv-ol-row>.odv-ol-title::after{content:" \\2197";opacity:.6}
+@media (prefers-reduced-motion:reduce){.odv-outline,.odv-outline *{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+@media (forced-colors:active){
+  .odv-ol-item[aria-current]>.odv-ol-row{outline:2px solid Highlight;outline-offset:-2px}
+  .odv-ol-item:focus-visible>.odv-ol-row{outline:2px solid CanvasText;outline-offset:-2px;text-decoration:underline}
+}
 `
 
 /** Expand every node of outlines up to this size; larger ones open only their top level. */
@@ -79,6 +90,7 @@ export function createOutlineTree(controller: ViewerController, opts: OutlineTre
   let tabStop: Node | undefined
   let active: Node | undefined
   let current: Node | undefined
+  let pendingFocus = false
   const nodeOf = new WeakMap<Element, Node>()
 
   const tree = document.createElement('div')
@@ -153,6 +165,10 @@ export function createOutlineTree(controller: ViewerController, opts: OutlineTre
     for (const r of roots) tree.appendChild(r.el)
     markCurrent()
     if (!tabStop && roots[0]) setTabStop(roots[0])
+    if (pendingFocus && tabStop) {
+      pendingFocus = false
+      focusNode(tabStop)
+    }
   }
 
   function build(): void {
@@ -349,6 +365,10 @@ export function createOutlineTree(controller: ViewerController, opts: OutlineTre
 
   return {
     refresh: build,
+    focus() {
+      if (tabStop) focusNode(tabStop)
+      else pendingFocus = true
+    },
     destroy() {
       unsubscribe()
       generation++

@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   type ReactNode,
 } from 'react'
@@ -42,6 +43,8 @@ import { SearchBar } from './SearchBar'
 import { Thumbnails } from './Thumbnails'
 import { Toolbar, type ToolbarItem } from './Toolbar'
 import { useViewerStyles } from './styles'
+import { isComposingEvent, isTypingEvent } from '../core/viewer/keys'
+import { SR_ONLY_STYLE, useAnnouncements } from './useAnnouncements'
 import { useViewer } from './useViewer'
 
 export type { ViewMode, LoadProgress, ViewerState, ToolbarItem, DocViewerLabels, DocumentSelection, SelectionRect }
@@ -177,6 +180,30 @@ export interface DocViewerProps extends RenderTuning {
    * Only one sidebar is open at a time: it replaces the thumbnails.
    */
   outline?: boolean | { width?: number; defaultOpen?: boolean }
+  /**
+   * The viewer's keyboard shortcuts while focus is inside it (never global): PageUp/PageDown or n/p for the next and
+   * previous page, Home/End for the first and last, arrows, `+` / `-` / `0` for zoom, Ctrl/Cmd+F for search (only
+   * when focus is in the viewer; otherwise the browser's own find runs), Ctrl/Cmd+P, `f` for fullscreen and Escape to
+   * close the open panel and return focus to its button. Never active while typing in a field. Set `false` to switch
+   * them all off. Default `true`.
+   */
+  keyboardShortcuts?: boolean
+  /**
+   * Announce changes to screen readers through a polite live region: the document loaded (type, page count), the
+   * page (debounced), the search result and a zoom the user asked for. The default error text is an alert of its
+   * own; with a custom `errorFallback` the error is announced assertively here. Default `true`.
+   */
+  announcements?: boolean
+  /**
+   * Accessible name of the viewer region. Default: the document's file name, else the `documentLabel` label
+   * ("Document").
+   */
+  ariaLabel?: string
+  /**
+   * Alternative text of an image document. Default: the file name. Pass `''` for a decorative image. Changing it
+   * reloads the document.
+   */
+  alt?: string
   className?: string
   style?: CSSProperties
 }
@@ -283,6 +310,10 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     renderToolbar,
     thumbnails,
     outline,
+    keyboardShortcuts = true,
+    announcements = true,
+    ariaLabel,
+    alt,
     className,
     style,
     pdf,
@@ -318,6 +349,8 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
   // Hooks must run unconditionally — never after an early return.
   useViewerStyles(pagination || !!theme, styleNonce)
 
+  // Set by the controller when the user zoomed (not for a re-fit), read by the announcements.
+  const userZoomRef = useRef(false)
   const { controllerRef, state } = useViewer({
     hostRef,
     stageRef,
@@ -350,8 +383,15 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     theme,
     initialZoom,
     gestures,
+    alt,
+    keyboardShortcuts,
+    onUserZoom: () => {
+      userZoomRef.current = true
+    },
     messages: labels,
   })
+  // Errors are announced by the viewer's own error text (an alert); only a custom error UI needs the live region.
+  const { politeRef, assertiveRef } = useAnnouncements(state, t, announcements, userZoomRef, !!errorFallback)
 
   // A stable facade whose methods read the controller ref at CALL time (never
   // during render). It doubles as the `ref` handle and the toolbar context.
@@ -449,22 +489,56 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
   // One sidebar at a time; if both ask to start open, the thumbnails win.
   const [outlineOpen, setOutlineOpen] = useState(!!outline && !!outlineOpts.defaultOpen && !thumbsOpen)
   const showOutline = !!outline && outlineOpen && status === 'loaded' && caps.outline
+  // Where focus goes back to when the find bar closes: the element that had focus when a keyboard shortcut opened it,
+  // else its toolbar button, else the document. (The sidebars always return to their toolbar button.)
+  const searchOpenerRef = useRef<HTMLElement | null>(null)
+  // Panels opened from the toolbar take focus; one that starts open (`defaultOpen`) does not.
+  const [focusSidebar, setFocusSidebar] = useState(false)
+  const toolbarButton = (kind: 'search' | 'thumbnails' | 'outline'): HTMLElement | null =>
+    rootRef.current?.querySelector<HTMLElement>(`[data-odv-btn="${kind}"]`) ?? null
+  const restoreFocus = (kind: 'search' | 'thumbnails' | 'outline') => {
+    const opener = kind === 'search' ? searchOpenerRef.current : null
+    const target = opener?.isConnected ? opener : (toolbarButton(kind) ?? stageRef.current)
+    target?.focus()
+  }
   const toggleThumbs = () => {
     setOutlineOpen(false)
+    setFocusSidebar(!thumbsOpen)
     setThumbsOpen((o) => !o)
   }
   const toggleOutline = () => {
     setThumbsOpen(false)
+    setFocusSidebar(!outlineOpen)
     setOutlineOpen((o) => !o)
   }
-  const closeSearch = () => {
+  /** `restore`: the close came from the keyboard inside the panel, so focus must not be lost with it. */
+  const closeSearch = (restore = true) => {
     setSearchOpen(false)
     controllerRef.current?.clearSearch()
-    stageRef.current?.focus()
+    if (restore) restoreFocus('search')
+    searchOpenerRef.current = null
+  }
+  const openSearch = (viaShortcut: boolean) => {
+    const active = document.activeElement
+    searchOpenerRef.current = viaShortcut && active instanceof HTMLElement && rootRef.current?.contains(active) ? active : null
+    setSearchOpen(true)
+  }
+  const focusSearchField = () => {
+    const input = rootRef.current?.querySelector<HTMLInputElement>('.odv-sb-input')
+    input?.focus()
+    input?.select()
   }
 
   const host = (
     <div ref={hostRef} style={{ width: '100%', opacity: status === 'loaded' ? 1 : 0 }} />
+  )
+  // The viewer is one labelled region: the caller's name, else the file name, else "Document".
+  const regionName = ariaLabel ?? (status === 'loaded' && state.filename ? state.filename : t.documentLabel)
+  const liveRegions = (
+    <>
+      <div ref={politeRef} role="status" aria-live="polite" aria-atomic="true" style={SR_ONLY_STYLE} />
+      <div ref={assertiveRef} aria-live="assertive" aria-atomic="true" style={SR_ONLY_STYLE} />
+    </>
   )
 
   const overlay =
@@ -512,6 +586,9 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
         ref={rootRef}
         className={className}
         data-odv-theme={theme}
+        role="region"
+        aria-label={regionName}
+        aria-busy={status === 'loading'}
         style={{
           position: 'relative',
           minHeight: status === 'loaded' ? undefined : 120,
@@ -522,8 +599,71 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
             width — e.g. PPTX); we only fade it in once loaded. */}
         {host}
         {overlay}
+        {liveRegions}
       </div>
     )
+  }
+
+  // Keyboard shortcuts, scoped to the viewer: the handler sits on the viewer's root, so it only ever sees keys while
+  // focus is inside it. Widgets with their own arrow keys (toolbar, thumbnails, outline) consume those keys first.
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!keyboardShortcuts || e.defaultPrevented) return
+    const target = e.target as HTMLElement
+    const mod = e.ctrlKey || e.metaKey
+    const consume = () => {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    // Find: only a viewer with search takes Ctrl/Cmd+F (and only while focus is in it); otherwise the browser's find runs.
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      if (!canSearch) return
+      consume()
+      if (searchOpen) focusSearchField()
+      else openSearch(true)
+      return
+    }
+    // An IME composition owns its keys; plain keys typed in a field (or any text widget) inside the viewer are not
+    // shortcuts. Ctrl/Cmd + P and zoom still work there, so Ctrl+P prints the document, not the host page.
+    if (isComposingEvent(e.nativeEvent)) return
+    if (!mod && isTypingEvent(e.nativeEvent)) return
+    if (e.key === 'Escape' && !mod && !e.altKey) {
+      // A panel closes only with focus inside it (or the search bar from anywhere in the viewer): Escape is not
+      // taken from the document when no panel is open.
+      const inThumbs = !!target.closest?.('.odv-thumbs')
+      const inOutline = !!target.closest?.('.odv-outline')
+      if (inThumbs && showThumbs) {
+        consume()
+        setThumbsOpen(false)
+        restoreFocus('thumbnails')
+      } else if (inOutline && showOutline) {
+        consume()
+        setOutlineOpen(false)
+        restoreFocus('outline')
+      } else if (searchOpen && canSearch) {
+        consume()
+        closeSearch()
+      }
+      return
+    }
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
+      // Print just the document; otherwise leave the browser's page print.
+      if (caps.print && toolbarItems?.print !== false) {
+        consume()
+        if (!e.repeat) controllerRef.current?.print()
+      }
+      return
+    }
+    if (!mod && !e.altKey && !e.shiftKey && e.key === 'f') {
+      if (canFullscreen && toolbarItems?.fullscreen !== false) {
+        consume()
+        if (!e.repeat) void handle.toggleFullscreen()
+      }
+      return
+    }
+    if (['+', '=', '-', '0'].includes(e.key) && toolbarItems?.zoom === false) return
+    // Page keys act on the document itself; elsewhere (toolbar, sidebars) they belong to the control that has focus.
+    if (PAGE_KEYS.includes(e.key) && !stageRef.current?.contains(target) && target !== e.currentTarget) return
+    if (controllerRef.current?.handleKeyDown(e.nativeEvent)) e.stopPropagation()
   }
 
   // --- Paginated mode -------------------------------------------------------
@@ -548,7 +688,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
       onFullscreen={canFullscreen ? () => void handle.toggleFullscreen() : undefined}
       fullscreen={isFullscreen}
       onRotate={state.capabilities.rotate ? () => controllerRef.current?.rotate() : undefined}
-      onSearch={canSearch ? () => (searchOpen ? closeSearch() : setSearchOpen(true)) : undefined}
+      onSearch={canSearch ? () => (searchOpen ? closeSearch(false) : openSearch(false)) : undefined}
       searchOpen={searchOpen}
       onThumbnails={thumbnails && caps.thumbnails ? toggleThumbs : undefined}
       thumbnailsOpen={thumbsOpen}
@@ -563,6 +703,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
       labels={labels}
       items={items}
       extra={toolbarExtra}
+      shortcuts={keyboardShortcuts}
     />
   ) : null
   return (
@@ -570,6 +711,10 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
       ref={rootRef}
       className={`odv-pg-root${className ? ` ${className}` : ''}`}
       data-odv-theme={theme}
+      role="region"
+      aria-label={regionName}
+      aria-busy={status === 'loading'}
+      onKeyDown={onKeyDown}
       style={{
         position: 'relative',
         display: 'flex',
@@ -596,7 +741,8 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
           onOptionsChange={(o, q) => void controllerRef.current?.search(q, o)}
           onNext={() => void controllerRef.current?.findNext()}
           onPrev={() => void controllerRef.current?.findPrev()}
-          onClose={closeSearch}
+          onClose={() => closeSearch()}
+          liveCount={!announcements}
           labels={{
             placeholder: t.searchPlaceholder,
             nextMatch: t.nextMatch,
@@ -616,44 +762,17 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
             width={thumbOpts.width}
             label={t.thumbnails}
             pageLabel={t.pageLabel}
+            listLabel={t.thumbnailsLabel}
+            autoFocus={focusSidebar}
           />
         )}
-        {showOutline && <Outline controllerRef={controllerRef} width={outlineOpts.width} label={t.outline} />}
+        {showOutline && (
+          <Outline controllerRef={controllerRef} width={outlineOpts.width} label={t.outline} autoFocus={focusSidebar} />
+        )}
         <div
           ref={stageRef}
           tabIndex={0}
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && canSearch) {
-              e.preventDefault()
-              setSearchOpen(true)
-              return
-            }
-            const mod = e.ctrlKey || e.metaKey
-            const consume = () => {
-              e.preventDefault()
-              e.stopPropagation()
-            }
-            // Ctrl/Cmd + P and zoom also work while typing in a form field (as in the controller), so Ctrl+P prints
-            // the document, not the host page. Plain keys typed in a field are not shortcuts.
-            if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
-              // Print just the document; otherwise leave the browser's page print.
-              if (caps.print && toolbarItems?.print !== false) {
-                consume()
-                if (!e.repeat) controllerRef.current?.print()
-              }
-              return
-            }
-            if (!mod && isTypingTarget(e.target)) return
-            if (!mod && !e.altKey && !e.shiftKey && e.key === 'f') {
-              if (canFullscreen && toolbarItems?.fullscreen !== false) {
-                consume()
-                if (!e.repeat) void handle.toggleFullscreen()
-              }
-              return
-            }
-            if (mod && ['+', '=', '-', '0'].includes(e.key) && toolbarItems?.zoom === false) return
-            if (controllerRef.current?.handleKeyDown(e.nativeEvent)) e.stopPropagation()
-          }}
+          role="document"
           className="odv-pg-stage"
           style={{ height: '100%' }}
         >
@@ -661,19 +780,12 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
           {overlay}
         </div>
       </div>
+      {liveRegions}
     </div>
   )
 })
 
-/** True for a form field or contenteditable element, where keys are for typing. */
-function isTypingTarget(target: EventTarget): boolean {
-  const el = target as HTMLElement
-  return (
-    el.isContentEditable ||
-    el.contentEditable === 'true' ||
-    ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)
-  )
-}
+const PAGE_KEYS = ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']
 
 function DefaultLoading({ progress, labels }: { progress?: LoadProgress; labels: DocViewerLabels }): ReactElement {
   const pct =

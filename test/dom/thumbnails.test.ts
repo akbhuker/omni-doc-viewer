@@ -42,7 +42,7 @@ describe('createThumbnailStrip', () => {
     const buttons = aside.querySelectorAll<HTMLButtonElement>('button.odv-thumb')
     expect(buttons).toHaveLength(3)
     expect(buttons[0]!.getAttribute('aria-label')).toBe('Page 1')
-    expect(buttons[0]!.getAttribute('aria-current')).toBe('page')
+    expect(buttons[0]!.getAttribute('aria-selected')).toBe('true')
     // Nothing is rendered until a thumbnail nears the viewport.
     expect(aside.querySelector('.odv-thumb-content')).toBeNull()
 
@@ -54,8 +54,8 @@ describe('createThumbnailStrip', () => {
 
     buttons[2]!.click()
     expect(viewer.getPage()).toBe(3)
-    expect(buttons[2]!.getAttribute('aria-current')).toBe('page')
-    expect(buttons[0]!.getAttribute('aria-current')).toBeNull()
+    expect(buttons[2]!.getAttribute('aria-selected')).toBe('true')
+    expect(buttons[0]!.getAttribute('aria-selected')).toBe('false')
 
     strip.destroy()
     expect(aside.childElementCount).toBe(0)

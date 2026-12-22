@@ -15,6 +15,9 @@ export { MAX_SEARCH_MATCHES } from './search'
 
 export const DEFAULT_MAX_ROWS = 200_000
 
+/** Gives every workbook on a page its own element ids (tab / panel links). */
+let xlsxInstances = 0
+
 export const render: Renderer = async ({ container, bytes, options, warn, signal }) => {
   const maxRows = options.xlsx?.maxRows ?? DEFAULT_MAX_ROWS
   const m = resolveMessages(options.messages)
@@ -49,6 +52,7 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   const tabs = document.createElement('div')
   tabs.className = 'odv-xlsx-tabs'
   tabs.setAttribute('role', 'tablist')
+  const uid = `odv-xlsx-${++xlsxInstances}`
   tabs.style.display = 'flex'
   tabs.style.flexWrap = 'wrap'
   tabs.style.gap = '2px'
@@ -59,6 +63,8 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
   // --- Sheet content area ---
   const content = document.createElement('div')
   content.className = 'odv-xlsx-content'
+  content.id = `${uid}-panel`
+  content.setAttribute('role', 'tabpanel')
   // Never a scroll container itself: the table scrolls (when this box is bounded) or the viewer's
   // stage does, and the sticky header / frozen panes follow whichever it is. The notice stays below the table.
   content.style.display = 'flex'
@@ -199,6 +205,9 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     buttons.forEach((b, i) => {
       const active = i === index
       b.setAttribute('aria-selected', String(active))
+      // Roving tab index: the selected sheet is the one tab stop; arrow keys move between the tabs.
+      b.tabIndex = active ? 0 : -1
+      if (active) content.setAttribute('aria-labelledby', b.id)
       b.style.background = active ? 'var(--odv-surface, #fff)' : 'var(--odv-surface-alt, #ececec)'
       b.style.fontWeight = active ? '600' : '400'
       b.style.borderBottomColor = active ? 'var(--odv-surface, #fff)' : 'var(--odv-border, #d0d0d0)'
@@ -209,6 +218,10 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.setAttribute('role', 'tab')
+    btn.id = `${uid}-tab-${i}`
+    btn.setAttribute('aria-controls', content.id)
+    btn.setAttribute('aria-selected', String(i === 0))
+    btn.tabIndex = i === 0 ? 0 : -1
     btn.textContent = sheet.name
     if (sheet.hidden) btn.title = m.hiddenSheet
     btn.style.border = '1px solid var(--odv-border, #d0d0d0)'
@@ -223,6 +236,23 @@ export const render: Renderer = async ({ container, bytes, options, warn, signal
     })
     buttons.push(btn)
     tabs.appendChild(btn)
+  })
+
+  // Tabs keyboard (WAI-ARIA tabs, manual activation): arrows / Home / End move focus, Enter / Space show the sheet.
+  tabs.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    const at = buttons.indexOf(e.target as HTMLButtonElement)
+    if (at < 0) return
+    let next: number
+    if (e.key === 'ArrowRight') next = (at + 1) % buttons.length
+    else if (e.key === 'ArrowLeft') next = (at - 1 + buttons.length) % buttons.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = buttons.length - 1
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+    buttons.forEach((b, i) => (b.tabIndex = i === next ? 0 : -1))
+    buttons[next]!.focus()
   })
 
   root.appendChild(tabs)

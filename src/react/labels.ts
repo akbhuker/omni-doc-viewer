@@ -14,6 +14,8 @@ export interface DocViewerLabels extends RenderMessages {
   zoomIn: string
   zoomOut: string
   resetZoom: string
+  /** Accessible name of the zoom button, which shows the zoom and resets it ("Reset zoom, now 125%"). */
+  resetZoomAt: (percent: number) => string
   fitWidth: string
   fitPage: string
   fullscreen: string
@@ -22,6 +24,8 @@ export interface DocViewerLabels extends RenderMessages {
   thumbnails: string
   outline: string
   search: string
+  /** Tooltip of the Search button; `shortcut` is the platform's find shortcut ("Ctrl+F" or "⌘F"). */
+  searchWithShortcut: (shortcut: string) => string
   download: string
   print: string
   /** Toolbar button: place a note (a comment on one spot) with the next click. */
@@ -46,6 +50,16 @@ export interface DocViewerLabels extends RenderMessages {
   passwordPlaceholder: string
   passwordSubmit: string
   passwordCancel: string
+  /** Name of the viewer region when the document has no file name. */
+  documentLabel: string
+  /** Spoken (polite) when a document has loaded: its type ("PDF") and, for paged ones, the page count. */
+  documentLoaded: (type: string, pageCount?: number) => string
+  /** Spoken (polite, debounced) when the page changes. */
+  pageChanged: (page: number, total: number) => string
+  /** Spoken (polite, debounced) with the result of a search ("3 of 12"). */
+  searchResult: (current: number, total: number) => string
+  /** Spoken (polite, debounced) when the zoom changes. */
+  zoomChanged: (percent: number) => string
 }
 
 export const DEFAULT_LABELS: DocViewerLabels = {
@@ -57,6 +71,7 @@ export const DEFAULT_LABELS: DocViewerLabels = {
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out',
   resetZoom: 'Reset zoom',
+  resetZoomAt: (percent) => `Reset zoom, now ${percent}%`,
   fitWidth: 'Fit width',
   fitPage: 'Fit page',
   fullscreen: 'Fullscreen',
@@ -65,6 +80,7 @@ export const DEFAULT_LABELS: DocViewerLabels = {
   thumbnails: 'Thumbnails',
   outline: 'Outline',
   search: 'Search',
+  searchWithShortcut: (shortcut) => `Search (${shortcut})`,
   download: 'Download',
   print: 'Print',
   addNote: 'Add note',
@@ -88,4 +104,14 @@ export const DEFAULT_LABELS: DocViewerLabels = {
   passwordPlaceholder: 'Password',
   passwordSubmit: 'Open',
   passwordCancel: 'Cancel',
+  documentLabel: 'Document',
+  documentLoaded: (type, pageCount) => {
+    const name = type.length <= 4 ? type.toUpperCase() : type.charAt(0).toUpperCase() + type.slice(1)
+    if (pageCount === undefined) return `${name} document loaded.`
+    const unit = type === 'pptx' ? 'slide' : type === 'xlsx' ? 'sheet' : 'page'
+    return `${name} document loaded, ${pageCount} ${unit}${pageCount === 1 ? '' : 's'}.`
+  },
+  pageChanged: (page, total) => `Page ${page} of ${total}`,
+  searchResult: (current, total) => `${current} of ${total}`,
+  zoomChanged: (percent) => `Zoom ${percent}%`,
 }

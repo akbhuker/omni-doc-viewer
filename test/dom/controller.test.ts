@@ -172,8 +172,10 @@ describe('createViewer — navigation', () => {
     press('+')
     expect(press('0')).toEqual({ handled: true, prevented: true })
     expect(viewer.getState().zoom).toBe(1)
-    // Without the modifier these keys are not ours.
-    expect(viewer.handleKeyDown(new KeyboardEvent('keydown', { key: '+', cancelable: true }))).toBe(false)
+    // Without the modifier they zoom too (the viewer is focused; the caller skips fields): `+`, `-` and `0`.
+    expect(viewer.handleKeyDown(new KeyboardEvent('keydown', { key: '+', shiftKey: true, cancelable: true }))).toBe(true)
+    expect(viewer.getState().zoom).toBe(1.2)
+    expect(viewer.handleKeyDown(new KeyboardEvent('keydown', { key: '0', cancelable: true }))).toBe(true)
     expect(viewer.getState().zoom).toBe(1)
   })
 

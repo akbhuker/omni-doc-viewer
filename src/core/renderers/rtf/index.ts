@@ -1,4 +1,5 @@
 import type { Renderer } from '../../types'
+import { ACCENT_TEXT } from '../../accent'
 import { resolveMessages } from '../../messages'
 import { createDomSearchProvider } from '../../search/dom'
 import { ensureStyles } from '../../styles'
@@ -186,7 +187,7 @@ const RTF_CSS = `
   font:11pt/1.4 Calibri,"Segoe UI",system-ui,-apple-system,Arial,sans-serif;white-space:pre-wrap;
   word-wrap:break-word;overflow-wrap:anywhere}
 .odv-rtf-page p{margin:0 0 .6em;min-height:1em}
-.odv-rtf-page a{color:var(--odv-accent,#2257d6);text-decoration:underline}
+.odv-rtf-page a{color:${ACCENT_TEXT};text-decoration:underline}
 .odv-rtf-page img{max-width:100%;height:auto;vertical-align:middle}
 .odv-rtf-page table{border-collapse:collapse;margin:0 0 .8em;max-width:100%}
 .odv-rtf-page td{border:1px solid #c8ccd2;padding:4px 8px;vertical-align:top}

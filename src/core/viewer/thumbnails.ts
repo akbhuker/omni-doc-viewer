@@ -1,4 +1,5 @@
 import { ensureStyles } from '../styles'
+import { FOCUS_RING } from '../accent'
 import { confine } from '../contain'
 import type { RenderResult } from '../types'
 import type { ViewerController } from './types'
@@ -10,27 +11,40 @@ export interface ThumbnailStripOptions {
   width?: number
   /** Accessible label per page. Default: the controller's `pageLabel` message ("Page N"). */
   label?: (page: number) => string
+  /** Accessible name of the list. Default: the controller's `thumbnailsLabel` message ("Page thumbnails"). */
+  listLabel?: string
 }
 
 export interface ThumbnailStrip {
   /** Rebuild from the controller's current document. */
   refresh(): void
+  /** Move keyboard focus to the current page's thumbnail (the first one when none is current). */
+  focus(): void
   destroy(): void
 }
 
 const THUMBS_CSS = `
-.odv-thumbs{display:flex;flex-direction:column;gap:10px;padding:10px;box-sizing:border-box;overflow:auto;
+.odv-thumbs{padding:10px;box-sizing:border-box;overflow:auto;
   background:var(--odv-bg,#f4f4f6);border-right:1px solid var(--odv-border,#ececef);
   font:500 11px/1 var(--odv-font,system-ui,sans-serif);color:var(--odv-fg-muted,#6b6b70)}
+.odv-thumb-list{display:flex;flex-direction:column;gap:10px}
 .odv-thumb{display:block;flex:0 0 auto;padding:4px;border:0;border-radius:6px;background:transparent;cursor:pointer;
   text-align:center;color:inherit;font:inherit}
 .odv-thumb:hover .odv-thumb-frame{box-shadow:0 0 0 2px var(--odv-accent-ring,rgba(59,130,246,.35))}
-.odv-thumb[aria-current="page"] .odv-thumb-frame{box-shadow:0 0 0 2px var(--odv-accent,#3b82f6)}
+.odv-thumb[aria-selected="true"] .odv-thumb-frame{box-shadow:0 0 0 2px var(--odv-accent,#3b82f6)}
+.odv-thumb:focus-visible{outline:2px solid ${FOCUS_RING};outline-offset:1px}
 .odv-thumb-frame{position:relative;margin:0 auto;overflow:hidden;background:var(--odv-page-bg,#fff);
   box-shadow:var(--odv-page-shadow,0 1px 3px rgba(0,0,0,.18));border-radius:2px}
 .odv-thumb-content{pointer-events:none;user-select:none;-webkit-user-select:none}
 .odv-thumb-content canvas,.odv-thumb-content img{display:block;width:100%;height:auto}
 .odv-thumb-label{display:block;margin-top:5px}
+.odv-thumb[aria-selected="true"] .odv-thumb-label{color:var(--odv-fg,#1d1d1f);font-weight:700}
+@media (prefers-reduced-motion:reduce){.odv-thumbs,.odv-thumb,.odv-thumb-frame{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+@media (forced-colors:active){
+  .odv-thumb[aria-selected="true"] .odv-thumb-frame{outline:3px solid Highlight;outline-offset:1px}
+  .odv-thumb:focus-visible{outline:2px solid CanvasText}
+  .odv-thumb:focus-visible .odv-thumb-frame{outline:2px dashed CanvasText;outline-offset:3px}
+}
 `
 
 /** A CSS length from an inline style, converted to px (pt/in/cm/mm supported). */
@@ -159,9 +173,20 @@ function changesContent(records: MutationRecord[], page: HTMLElement): boolean {
 export function createThumbnailStrip(controller: ViewerController, opts: ThumbnailStripOptions): ThumbnailStrip {
   const { container } = opts
   const width = opts.width ?? 120
-  const label = opts.label ?? controller.getMessages().pageLabel
+  const messages = controller.getMessages()
+  const label = opts.label ?? messages.pageLabel
   ensureStyles('odv-thumbs-styles', THUMBS_CSS)
   container.classList.add('odv-thumbs')
+
+  // One list of options (WAI-ARIA listbox): a single tab stop (the current page), arrow keys move within it, and
+  // Enter / Space on a thumbnail go to that page.
+  const list = document.createElement('div')
+  list.className = 'odv-thumb-list'
+  list.setAttribute('role', 'listbox')
+  list.setAttribute('aria-orientation', 'vertical')
+  list.setAttribute('aria-label', opts.listLabel ?? messages.thumbnailsLabel)
+  container.replaceChildren(list)
+  let tabStop = 0
 
   let result: RenderResult | null = null
   let buttons: HTMLButtonElement[] = []
@@ -269,8 +294,9 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
     unwatchAll()
     io?.disconnect()
     io = undefined
-    container.replaceChildren()
+    list.replaceChildren()
     buttons = []
+    tabStop = 0
     result = controller.getResult()
     const pages = result?.pages ?? []
     const count = result?.thumbnails?.count ?? pages.length
@@ -283,6 +309,11 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
       btn.type = 'button'
       btn.className = 'odv-thumb'
       btn.dataset.odvPage = String(i + 1)
+      btn.setAttribute('role', 'option')
+      btn.setAttribute('aria-selected', 'false')
+      btn.setAttribute('aria-setsize', String(count))
+      btn.setAttribute('aria-posinset', String(i + 1))
+      btn.tabIndex = -1
       btn.setAttribute('aria-label', label(i + 1))
       const frame = document.createElement('span')
       frame.className = 'odv-thumb-frame'
@@ -296,7 +327,7 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
       text.textContent = String(i + 1)
       btn.append(frame, text)
       btn.addEventListener('click', () => controller.goToPage(i + 1))
-      container.appendChild(btn)
+      list.appendChild(btn)
       buttons.push(btn)
     }
     markCurrent(controller.getPage())
@@ -318,18 +349,62 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
     }
   }
 
+  function setTabStop(i: number): void {
+    if (!buttons[i]) return
+    buttons[tabStop]?.setAttribute('tabindex', '-1')
+    tabStop = i
+    buttons[i]!.tabIndex = 0
+  }
+
+  function focusAt(i: number): void {
+    const btn = buttons[i]
+    if (!btn) return
+    setTabStop(i)
+    btn.focus()
+    try {
+      btn.scrollIntoView({ block: 'nearest' })
+    } catch {
+      /* ignore */
+    }
+  }
+
   function markCurrent(page: number): void {
     buttons.forEach((b, i) => {
       if (i + 1 === page) {
-        b.setAttribute('aria-current', 'page')
+        b.setAttribute('aria-selected', 'true')
         try {
           b.scrollIntoView({ block: 'nearest' })
         } catch {
           /* ignore */
         }
-      } else b.removeAttribute('aria-current')
+      } else {
+        b.setAttribute('aria-selected', 'false')
+      }
     })
+    // Keep the tab stop on the current page, but never pull it away from a thumbnail the user is moving through.
+    if (!list.contains(document.activeElement)) setTabStop(Math.min(Math.max(page - 1, 0), buttons.length - 1))
   }
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+    const at = buttons.indexOf(e.target as HTMLButtonElement)
+    if (at < 0) return
+    let next: number
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = Math.min(at + 1, buttons.length - 1)
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = Math.max(at - 1, 0)
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = buttons.length - 1
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+    focusAt(next)
+  }
+  const onFocusIn = (e: FocusEvent): void => {
+    const at = buttons.indexOf(e.target as HTMLButtonElement)
+    if (at >= 0) setTabStop(at)
+  }
+  list.addEventListener('keydown', onKeyDown)
+  list.addEventListener('focusin', onFocusIn)
 
   let lastResult = controller.getResult()
   let lastPage = controller.getPage()
@@ -349,11 +424,16 @@ export function createThumbnailStrip(controller: ViewerController, opts: Thumbna
 
   return {
     refresh: build,
+    focus() {
+      focusAt(Math.min(Math.max(controller.getPage() - 1, 0), buttons.length - 1))
+    },
     destroy() {
       unsubscribe()
       io?.disconnect()
       unwatchAll()
       generation++
+      list.removeEventListener('keydown', onKeyDown)
+      list.removeEventListener('focusin', onFocusIn)
       container.replaceChildren()
       container.classList.remove('odv-thumbs')
     },
