@@ -118,7 +118,7 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
   // 500-page PDF fast and memory-bounded instead of rendering every page.
   interface PageState {
     el: HTMLElement
-    /** Unrotated page size in PDF points. */
+    /** Page size in PDF points in the page's own orientation (its `/Rotate` applied), before the user's rotation. */
     pointWidth: number
     pointHeight: number
     userUnit: number
@@ -158,8 +158,14 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
     st.el.style.setProperty('--scale-factor', String(cssWidth / boxPointWidth(st)))
   }
 
+  /**
+   * The rotation a page is drawn at: its own `/Rotate` plus the user's. pdf.js treats an explicit
+   * `rotation` as a replacement for the page's own, so the two are added here.
+   */
+  const effectiveRotation = (page: any): number => ((Number(page.rotate) || 0) + rotation + 360) % 360
+
   function setPointSize(st: PageState, page: any): void {
-    const vp = page.getViewport({ scale: 1, rotation: 0 })
+    const vp = page.getViewport({ scale: 1 })
     st.pointWidth = vp.width
     st.pointHeight = vp.height
     st.userUnit = Number(page.userUnit) || 1
@@ -171,7 +177,7 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
   const firstPage = await pdf.getPage(1)
   const first = { w: 0, h: 0, unit: 1 }
   {
-    const vp = firstPage.getViewport({ scale: 1, rotation: 0 })
+    const vp = firstPage.getViewport({ scale: 1 })
     first.w = vp.width
     first.h = vp.height
     first.unit = Number(firstPage.userUnit) || 1
@@ -274,7 +280,7 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
         setPointSize(st, page)
         relayout(st)
       }
-      const viewport = page.getViewport({ scale, rotation })
+      const viewport = page.getViewport({ scale, rotation: effectiveRotation(page) })
 
       // Everything for this page is built into a frame and swapped in at the
       // end, so a re-render (zoom/rotate) never flashes an empty box.
@@ -523,12 +529,12 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
       }
       return joinPages(parts)
     },
-    /** One page as a JPEG at `dpi`, in the document's own orientation (used to print with a watermark). */
+    /** One page as a JPEG at `dpi`, oriented as on screen: its own `/Rotate` plus the user's rotation (used to print with a watermark). */
     async renderPageImage(pageNumber, { dpi, signal: abortSignal }) {
       const p = await pdf.getPage(pageNumber)
       try {
         if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
-        const viewport = p.getViewport({ scale: dpi / 72 })
+        const viewport = p.getViewport({ scale: dpi / 72, rotation: effectiveRotation(p) })
         const canvas = document.createElement('canvas')
         canvas.width = Math.max(1, Math.floor(viewport.width))
         canvas.height = Math.max(1, Math.floor(viewport.height))

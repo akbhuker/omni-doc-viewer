@@ -27,9 +27,11 @@ export function createPdfThumbnailProvider(ctx: PdfThumbnailContext): ThumbnailP
       return hit
     }
     const page = await ctx.pdf.getPage(index + 1)
-    const base = page.getViewport({ scale: 1, rotation })
+    // pdf.js replaces the page's own /Rotate with an explicit rotation, so add the two.
+    const turn = ((Number(page.rotate) || 0) + rotation + 360) % 360
+    const base = page.getViewport({ scale: 1, rotation: turn })
     const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2)
-    const viewport = page.getViewport({ scale: width / base.width, rotation })
+    const viewport = page.getViewport({ scale: width / base.width, rotation: turn })
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.floor(viewport.width * dpr))
     canvas.height = Math.max(1, Math.floor(viewport.height * dpr))

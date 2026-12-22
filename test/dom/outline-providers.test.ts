@@ -137,3 +137,35 @@ describe('createPdfOutlineProvider', () => {
     await expect(provider.goTo(site!)).rejects.toThrow()
   })
 })
+
+describe('createPdfOutlineProvider on pages with their own /Rotate', () => {
+  const ref = { num: 1, gen: 0 }
+  const page = document.createElement('div')
+  document.body.appendChild(page)
+  // XYZ at x = 153 (a quarter across), y = 198 (a quarter up) on a 612 x 792 page.
+  const nodes = [{ title: 'Spot', dest: [ref, { name: 'XYZ' }, 153, 198, null], items: [] }]
+  const open = async (own: number, user: number) => {
+    const pdf = {
+      getDestination: vi.fn(),
+      getPageIndex: vi.fn(async () => 0),
+      getPage: vi.fn(async () => ({ view: [0, 0, 612, 792], rotate: own, cleanup() {} })),
+    }
+    const provider = createPdfOutlineProvider({ pdf, nodes, pages: [page], rotation: () => user })
+    const [spot] = await provider.items()
+    const t = await provider.goTo(spot!)
+    return (t.element as HTMLElement).style.top
+  }
+
+  it('measures the height down the page as it is shown', async () => {
+    expect(await open(0, 0)).toContain('75.000%') // 198 up from the bottom of 792 = three quarters down
+    expect(await open(180, 0)).toContain('25.000%')
+    expect(await open(90, 0)).toContain('25.000%') // sideways: PDF x is now the vertical axis
+    expect(await open(270, 0)).toContain('75.000%')
+  })
+
+  it('adds the user rotation to the page own', async () => {
+    expect(await open(90, 90)).toContain('25.000%') // 180 in all
+    expect(await open(0, 90)).toContain('25.000%')
+    expect(await open(270, 90)).toContain('75.000%') // 0 in all
+  })
+})
