@@ -433,7 +433,7 @@ function Reader({ file }: { file: File }) {
 |---|---|
 | `goToPage(n)`, `nextPage()`, `prevPage()`, `getPage()`, `getPageCount()` | Navigation (1-based; clamped). |
 | `setZoom(z)`, `zoomIn()`, `zoomOut()`, `resetZoom()`, `fitWidth()`, `fitPage()` | Zoom (0.25–4). `fitPage()` scales the page to fit the viewport both ways. |
-| `rotate(delta?)`, `setRotation(0 \| 90 \| 180 \| 270)` | Rotation — PDFs natively, images via CSS; a no-op where unsupported (see `getState().capabilities.rotate`). |
+| `rotate(delta?)`, `setRotation(0 \| 90 \| 180 \| 270)` | Rotation — PDFs natively, images via CSS; a no-op where unsupported (see `getState().capabilities.rotate`). It is the turn the user adds: a PDF page stored with its own `/Rotate` is already shown upright and is turned further from there. |
 | `setViewMode('paged' \| 'continuous')`, `toggleViewMode()` | Layout. |
 | `search(query, options?)`, `findNext()`, `findPrev()`, `clearSearch()` | [In-document search](#search-in-document); `options` is `{ caseSensitive?, wholeWord? }`. |
 | `print()`, `download(filename?)` | Same as the toolbar buttons. CSV files and spreadsheets print every loaded row (for spreadsheets, of the current sheet). With a [watermark](#watermark), PDFs are printed as page images so the watermark is on the paper. |
@@ -508,7 +508,7 @@ interface DocumentSelection {
 }
 ```
 
-`rects` are fractions (0–1) of each **page box**, one rectangle per line of text, so they do not change with zoom or scroll and can be stored as citations or drawn later as highlights (`left: x * 100%`, `top: y * 100%`, …). For formats without pages (Markdown, text, CSV, …) the page box is the whole content. For a PDF rotated in the viewer, the rectangles are reported on the page as it is unrotated.
+`rects` are fractions (0–1) of each **page box**, one rectangle per line of text, so they do not change with zoom or scroll and can be stored as citations or drawn later as highlights (`left: x * 100%`, `top: y * 100%`, …). For formats without pages (Markdown, text, CSV, …) the page box is the whole content. For a PDF rotated in the viewer, the rectangles are reported on the page as it is before the user's rotation (a page's own `/Rotate` stays applied, as in any PDF reader).
 
 Behaviour: reports are debounced by about 100 ms; only selections *inside the document* are reported, so text selected in the toolbar or the search box is not (and moving the selection there reports `null`). `getSelection()` reads the current selection immediately, without waiting. It works for the PDF text layer, DOCX, PPTX, Markdown, text, code and tables. Text inside an HTML document's sandboxed iframe cannot be observed. The listener is removed when the viewer is destroyed.
 

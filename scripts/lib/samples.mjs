@@ -378,6 +378,24 @@ export async function makeOutlinePdf() {
 }
 
 /**
+ * Four portrait Letter pages whose own `/Rotate` is 0, 90, 180 and 270 (built with pdf-lib). Each has a
+ * solid black square near the top-left of its content space and the line "Rotated fixture page N",
+ * so a test can tell which way a page is meant to be shown.
+ */
+export async function makeRotatedPagesPdf() {
+  const { PDFDocument, StandardFonts, degrees, rgb } = await import('pdf-lib')
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.HelveticaBold)
+  ;[0, 90, 180, 270].forEach((angle, i) => {
+    const page = doc.addPage([612, 792])
+    page.drawRectangle({ x: 36, y: 696, width: 60, height: 60, color: rgb(0, 0, 0) })
+    page.drawText(`Rotated fixture page ${i + 1}`, { x: 120, y: 716, size: 28, font, color: rgb(0, 0, 0) })
+    page.setRotation(degrees(angle))
+  })
+  return Buffer.from(await doc.save())
+}
+
+/**
  * A Word document with real heading styles (Heading 1-3 by name, a custom
  * style with an outline level) and a page break, so the second section holds
  * headings too. Includes `styles.xml`, as Word writes it.

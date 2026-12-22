@@ -110,11 +110,11 @@ describe('resolveDestination', () => {
   }
 
   it('resolves explicit, named, numeric and y-bearing destinations', async () => {
-    expect(await resolveDestination(pdf, [ref, { name: 'Fit' }])).toEqual({ page: 3, y: undefined })
-    expect(await resolveDestination(pdf, 'chap')).toEqual({ page: 3, y: 700 })
-    expect(await resolveDestination(pdf, [4, { name: 'FitH' }, 500])).toEqual({ page: 5, y: 500 })
-    expect(await resolveDestination(pdf, [ref, { name: 'FitR' }, 0, 0, 10, 300])).toEqual({ page: 3, y: 300 })
-    expect(await resolveDestination(pdf, [ref, { name: 'XYZ' }, 0, null, null])).toEqual({ page: 3, y: undefined })
+    expect(await resolveDestination(pdf, [ref, { name: 'Fit' }])).toEqual({ page: 3, x: undefined, y: undefined })
+    expect(await resolveDestination(pdf, 'chap')).toEqual({ page: 3, x: 0, y: 700 })
+    expect(await resolveDestination(pdf, [4, { name: 'FitH' }, 500])).toEqual({ page: 5, x: undefined, y: 500 })
+    expect(await resolveDestination(pdf, [ref, { name: 'FitR' }, 0, 0, 10, 300])).toEqual({ page: 3, x: 0, y: 300 })
+    expect(await resolveDestination(pdf, [ref, { name: 'XYZ' }, 0, null, null])).toEqual({ page: 3, x: 0, y: undefined })
   })
 
   it('is undefined for missing names, bad refs and non-destinations', async () => {

@@ -11,8 +11,9 @@ interface PdfOutlineNode {
 
 interface Target {
   page: number
-  /** y of the destination as a 0–1 fraction down the page, when simple. */
-  fraction?: number
+  /** The destination's point in PDF user space, when it has one. */
+  x?: number
+  y?: number
 }
 
 export interface PdfOutlineOptions {
@@ -20,7 +21,7 @@ export interface PdfOutlineOptions {
   nodes: PdfOutlineNode[]
   /** The rendered page boxes (1-based page = index + 1). */
   pages: HTMLElement[]
-  /** Current rotation; y positions are only used for upright pages. */
+  /** The rotation the user applied on top of each page's own `/Rotate`. */
   rotation: () => number
 }
 
@@ -51,9 +52,7 @@ export function createPdfOutlineProvider(opts: PdfOutlineOptions): OutlineProvid
             const dest = await resolveDestination(pdf, node.dest)
             if (!dest || dest.page < 1 || dest.page > pages.length) return
             item.page = dest.page
-            const target: Target = { page: dest.page }
-            if (dest.y !== undefined) target.fraction = await fractionDown(dest.page, dest.y)
-            targets.set(item, target)
+            targets.set(item, { page: dest.page, x: dest.x, y: dest.y })
           })
         }
         item.children = convert(node.items ?? [], level + 1)
@@ -76,15 +75,35 @@ export function createPdfOutlineProvider(opts: PdfOutlineOptions): OutlineProvid
     return items
   }
 
-  /** How far down the page (0 = top) PDF-space `y` lies, from the page's own box. */
-  async function fractionDown(pageNumber: number, y: number): Promise<number | undefined> {
+  /**
+   * How far down the displayed page (0 = top) the destination lies, from the page's own box,
+   * its own `/Rotate` and the user's rotation. A page turned a quarter way shows PDF x as the
+   * vertical axis, so those need the destination's x too.
+   */
+  async function fractionDown(target: Target): Promise<number | undefined> {
+    if (target.x === undefined && target.y === undefined) return undefined
     try {
-      const page = await pdf.getPage(pageNumber)
+      const page = await pdf.getPage(target.page)
       const view: number[] = page.view
+      const own = Number(page.rotate) || 0
       page.cleanup()
-      const height = (view[3] ?? 0) - (view[1] ?? 0)
-      if (!(height > 0)) return undefined
-      return Math.min(1, Math.max(0, ((view[3] ?? 0) - y) / height))
+      const left = view[0] ?? 0
+      const bottom = view[1] ?? 0
+      const width = (view[2] ?? 0) - left
+      const height = (view[3] ?? 0) - bottom
+      if (!(width > 0) || !(height > 0)) return undefined
+      const turn = (((own + opts.rotation()) % 360) + 360) % 360
+      const fromBottom = target.y === undefined ? undefined : (target.y - bottom) / height
+      const fromLeft = target.x === undefined ? undefined : (target.x - left) / width
+      const down =
+        turn === 0
+          ? fromBottom === undefined ? undefined : 1 - fromBottom
+          : turn === 180
+            ? fromBottom
+            : turn === 90
+              ? fromLeft
+              : fromLeft === undefined ? undefined : 1 - fromLeft
+      return down === undefined ? undefined : Math.min(1, Math.max(0, down))
     } catch {
       return undefined
     }
@@ -99,14 +118,15 @@ export function createPdfOutlineProvider(opts: PdfOutlineOptions): OutlineProvid
       if (!target) throw new Error('This outline entry has no destination.')
       const pageEl = pages[target.page - 1]
       if (!pageEl) return { page: target.page }
+      const fraction = await fractionDown(target)
       // A zero-size marker at the destination's height: scrolling it into view
       // lands on the heading rather than the top of the page.
-      if (target.fraction !== undefined && target.fraction > 0.005 && opts.rotation() === 0) {
+      if (fraction !== undefined && fraction > 0.005) {
         anchor = document.createElement('span')
         anchor.setAttribute('aria-hidden', 'true')
         anchor.dataset.odvOutlineAnchor = ''
         anchor.style.cssText = `position:absolute;left:0;width:1px;height:1px;pointer-events:none;top:calc(${(
-          target.fraction * 100
+          fraction * 100
         ).toFixed(3)}% - 8px)`
         pageEl.appendChild(anchor)
         return { page: target.page, element: anchor }

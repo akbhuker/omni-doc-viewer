@@ -13,10 +13,18 @@ export interface LinkServiceOptions {
 
 const noop = () => {}
 
-/** Where a PDF destination points: the 1-based page and, when simple, the y offset (PDF user space, from the page bottom). */
+/** Where a PDF destination points: the 1-based page and, when simple, the x/y offsets (PDF user space, from the page's bottom-left). */
 export interface ResolvedDestination {
   page: number
+  x?: number
   y?: number
+}
+
+/** The "left" coordinate of an explicit destination, when its fit type has one. */
+function destinationLeft(explicit: unknown[]): number | undefined {
+  const kind = (explicit[1] as { name?: string } | null | undefined)?.name
+  const left = kind === 'XYZ' || kind === 'FitR' ? explicit[2] : undefined
+  return typeof left === 'number' && Number.isFinite(left) ? left : undefined
 }
 
 /** The "top" coordinate of an explicit destination, when its fit type has one. */
@@ -52,7 +60,7 @@ export async function resolveDestination(pdf: any, dest: unknown): Promise<Resol
       return undefined
     }
   } else return undefined
-  return { page, y: destinationTop(explicit) }
+  return { page, x: destinationLeft(explicit), y: destinationTop(explicit) }
 }
 
 export function createLinkService(opts: LinkServiceOptions) {
