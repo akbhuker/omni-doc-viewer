@@ -11,6 +11,7 @@ import type {
   RenderMeta,
   RenderTuning,
   RenderWarning,
+  PdfFormValue,
   WatermarkOptions,
 } from '../core/types'
 
@@ -30,6 +31,7 @@ export interface UseViewerInput extends RenderTuning {
   onPageChange?: (page: number, total: number) => void
   onProgress?: (loaded: number, total?: number) => void
   onSelectionChange?: (selection: DocumentSelection | null) => void
+  onFormChange?: (values: Record<string, PdfFormValue>) => void
   watermark?: string | WatermarkOptions
   theme?: 'light' | 'dark' | 'auto'
   initialZoom?: number | 'fit-width' | 'auto'
@@ -97,6 +99,7 @@ export function useViewer(input: UseViewerInput): {
         onPageChange: (p, t) => latest.current.onPageChange?.(p, t),
         onProgress: (l, t) => latest.current.onProgress?.(l, t),
         onSelectionChange: (s) => latest.current.onSelectionChange?.(s),
+        onFormChange: (v) => latest.current.onFormChange?.(v),
         watermark: latest.current.watermark,
         messages: latest.current.messages,
       })

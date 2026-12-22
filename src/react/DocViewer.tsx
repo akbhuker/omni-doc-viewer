@@ -30,6 +30,7 @@ import {
   type RenderMeta,
   type RenderTuning,
   type RenderWarning,
+  type PdfFormValue,
   type WatermarkOptions,
 } from '../core/types'
 import { setStyleNonce } from '../core/styles'
@@ -126,6 +127,12 @@ export interface DocViewerProps extends RenderTuning {
    */
   onSelectionChange?: (selection: DocumentSelection | null) => void
   /**
+   * PDF forms: called after the reader changes a field, with the values of every field keyed by field
+   * name (each keystroke in a text field, each click on a checkbox, radio button or choice). Not called
+   * for `setFormValues()`. Turn forms off with `pdf={{ forms: false }}`.
+   */
+  onFormChange?: (values: Record<string, PdfFormValue>) => void
+  /**
    * Colour theme: `'light'`, `'dark'`, or `'auto'` (follows the OS). Sets
    * `data-odv-theme` on the root; override any `--odv-*` token in CSS.
    */
@@ -194,6 +201,10 @@ export interface ViewerHandle
     | 'goToOutlineItem'
     | 'getText'
     | 'getSelection'
+    | 'getFormFields'
+    | 'getFormValues'
+    | 'setFormValues'
+    | 'getFilledBytes'
     | 'getState'
     | 'subscribe'
   > {
@@ -240,6 +251,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     toolbar,
     onPageChange,
     onSelectionChange,
+    onFormChange,
     watermark,
     theme,
     styleNonce,
@@ -299,6 +311,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     onWarning,
     onPageChange,
     onSelectionChange,
+    onFormChange,
     onProgress,
     watermark,
     pdf: pdfWithPrompt,
@@ -346,6 +359,10 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
         goToOutlineItem: (item) => c()?.goToOutlineItem(item) ?? Promise.resolve(),
         getText: (o) => c()?.getText(o) ?? Promise.resolve(''),
         getSelection: () => c()?.getSelection() ?? null,
+        getFormFields: () => c()?.getFormFields() ?? Promise.resolve([]),
+        getFormValues: () => c()?.getFormValues() ?? Promise.resolve({}),
+        setFormValues: (values) => c()?.setFormValues(values) ?? Promise.resolve(),
+        getFilledBytes: () => c()?.getFilledBytes() ?? Promise.reject(new Error('No document is loaded.')),
         getState: () => c()?.getState() ?? idle(),
         subscribe: (l) => c()?.subscribe(l) ?? (() => {}),
         toggleFullscreen: async () => {
@@ -573,13 +590,13 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
               setSearchOpen(true)
               return
             }
-            // Typing in a field inside the document is not a shortcut.
-            if (isTypingTarget(e.target)) return
             const mod = e.ctrlKey || e.metaKey
             const consume = () => {
               e.preventDefault()
               e.stopPropagation()
             }
+            // Ctrl/Cmd + P and zoom also work while typing in a form field (as in the controller), so Ctrl+P prints
+            // the document, not the host page. Plain keys typed in a field are not shortcuts.
             if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
               // Print just the document; otherwise leave the browser's page print.
               if (caps.print && toolbarItems?.print !== false) {
@@ -588,6 +605,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
               }
               return
             }
+            if (!mod && isTypingTarget(e.target)) return
             if (!mod && !e.altKey && !e.shiftKey && e.key === 'f') {
               if (canFullscreen && toolbarItems?.fullscreen !== false) {
                 consume()

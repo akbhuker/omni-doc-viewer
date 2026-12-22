@@ -292,12 +292,18 @@ describe('keyboard shortcuts on the stage', () => {
       for (const el of targets) {
         stage.appendChild(el)
         expect(press(el, { key: 'f' }), el.tagName).toBe(false)
-        expect(press(el, { key: '+', ctrlKey: true }), el.tagName).toBe(false)
         expect(press(el, { key: 'ArrowRight' }), el.tagName).toBe(false)
       }
       expect(requestFullscreen).not.toHaveBeenCalled()
       expect(ref.current!.getState().zoom).toBe(1)
       expect(ref.current!.getPage()).toBe(1)
+    })
+
+    it('but Ctrl/Cmd + zoom still zooms the document while typing (as the controller does, and as Ctrl+P prints it)', async () => {
+      const { ref, stage } = await renderLoaded()
+      const input = stage.appendChild(document.createElement('input'))
+      expect(press(input, { key: '+', ctrlKey: true })).toBe(true)
+      expect(ref.current!.getState().zoom).toBeGreaterThan(1)
     })
   })
 })

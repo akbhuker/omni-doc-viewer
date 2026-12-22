@@ -38,6 +38,7 @@ import { DocViewer } from 'omni-doc-viewer/react'
   - [Search in document](#search-in-document)
   - [Text extraction & selection](#text-extraction--selection)
   - [Watermark](#watermark)
+  - [PDF forms](#pdf-forms)
   - [Theming, dark mode & CSP](#theming-dark-mode--csp)
   - [Customizing the toolbar & translations](#customizing-the-toolbar--translations)
 - [Core API (framework-agnostic)](#core-api-framework-agnostic)
@@ -98,6 +99,7 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Large Word and PowerPoint files** — the Word and PowerPoint engines build every page up front, so the browser is told to skip layout and paint of pages and slides that are far from the viewport (`content-visibility`); search, `getText()`, thumbnails, the outline and printing still cover every page ([details](#large-word-and-powerpoint-files)).
 - **Crisp zoom & rotation** — zooming re-rasterizes PDF pages at the new scale after a short debounce (instant CSS zoom first, then sharp pixels); rotation is native for PDFs.
 - **Large tables stay smooth** — CSV files and spreadsheets are rendered as virtualized tables (only the visible rows exist in the DOM), with search over the whole data set, merged cells, column widths, number formats, and a configurable row cap.
+- **Fillable PDF forms** — text, multiline, checkbox, radio, drop-down and list fields are real inputs; what the reader enters survives scrolling, zoom and rotation, is read and set from code, and is saved by Download and used by Print ([details](#pdf-forms)).
 - **Clickable links** — URLs open in a new tab, internal links jump to the target page.
 - **Opt-in page navigation** — a polished, responsive toolbar: prev/next, jump-to-page, zoom, fit-width, fit-page, fullscreen, download, print, and a paged ⇄ continuous toggle, with keyboard shortcuts for zoom, print and fullscreen.
 - **Text extraction & selection events** — `getText()` returns the plain text of a page or the whole document (even PDF pages that were never rendered, spreadsheets as TSV), and `onSelectionChange` reports what the user selected with page-relative rectangles you can store as citations or annotations ([details](#text-extraction--selection)).
@@ -372,6 +374,7 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `onWarning` | `(warning: RenderWarning) => void` | — | Fired for recoverable problems the renderer worked around (see [Warnings](#warnings--diagnostics)). |
 | `onPageChange` | `(page: number, total: number) => void` | — | Fired when the current page changes (1-based). |
 | `onSelectionChange` | `(selection: DocumentSelection \| null) => void` | — | Fired (debounced ~100 ms) when the user's text selection inside the document changes; `null` when it collapses or leaves ([details](#text-extraction--selection)). |
+| `onFormChange` | `(values: Record<string, PdfFormValue>) => void` | — | Fired after the reader changes a field of a fillable PDF, with every field's value keyed by name ([details](#pdf-forms)). |
 | `watermark` | `string \| WatermarkOptions` | — | Repeated, rotated text over every page. A visual deterrent only ([details](#watermark)). |
 | `theme` | `'light' \| 'dark' \| 'auto'` | — | Colour theme ([details](#theming-dark-mode--csp)). |
 | `styleNonce` | `string` | — | CSP nonce for injected stylesheets. |
@@ -489,9 +492,10 @@ function Reader({ file }: { file: File }) {
 | `rotate(delta?)`, `setRotation(0 \| 90 \| 180 \| 270)` | Rotation — PDFs natively, images via CSS; a no-op where unsupported (see `getState().capabilities.rotate`). It is the turn the user adds: a PDF page stored with its own `/Rotate` is already shown upright and is turned further from there. |
 | `setViewMode('paged' \| 'continuous')`, `toggleViewMode()` | Layout. |
 | `search(query, options?)`, `findNext()`, `findPrev()`, `clearSearch()` | [In-document search](#search-in-document); `options` is `{ caseSensitive?, wholeWord? }`. |
-| `print()`, `download(filename?)` | Same as the toolbar buttons. CSV files and spreadsheets print every loaded row (for spreadsheets, of the current sheet). With a [watermark](#watermark), PDFs are printed as page images so the watermark is on the paper. |
+| `print()`, `download(filename?)` | Same as the toolbar buttons. A [PDF form](#pdf-forms) that was filled in is saved and printed with its values. CSV files and spreadsheets print every loaded row (for spreadsheets, of the current sheet). With a [watermark](#watermark), PDFs are printed as page images so the watermark is on the paper. |
 | `getText(options?)` | Promise of the document's plain text: `{ page?, signal? }`. See [Text extraction & selection](#text-extraction--selection). |
 | `getSelection()` | The current text selection inside the document (`DocumentSelection`), or `null`. |
+| `getFormFields()`, `getFormValues()`, `setFormValues(values)`, `getFilledBytes()` | Fillable [PDF forms](#pdf-forms): list the fields, read and set their values, and get the PDF with the entered values written into it. |
 | `toggleFullscreen()` | Enter / leave fullscreen on the viewer's root element (needs `pagination`). Returns a promise that always resolves: a refused request (for example, no user gesture) is ignored. Call it from a click handler. |
 | `getOutline()`, `goToOutlineItem(item)` | The document's [outline](#outline-sidebar) (an empty array when it has none), and go to one of its entries: its page and position, or its link in a new tab. |
 | `getState()`, `subscribe(listener)` | Read / observe the [viewer state](#createvieweroptions--the-viewer-controller). |
@@ -595,6 +599,74 @@ The text is laid over every page (PDF page, slide, Word page) or, for formats wi
 **What it does not protect against:** the page that embeds the viewer. Your own CSS or JavaScript can always hide, remove or restyle the overlay (it is just an element in your page), and so can anyone with the browser's developer tools, a screenshot-free copy of the file, or `download()` / `getText()`. It is a deterrent for casual sharing and for marking screenshots and printouts, not DRM. One document-side limit remains: a document that is able to hide or move an entire **page** element hides its own content with it, so that is not treated as a way to get an unmarked view.
 
 It is styled through the CSSOM (inline, with `!important`) and the library's own stylesheet, so it works under a strict CSP (set `styleNonce` for the `<style>` fallback). The tile is a small SVG `data:` image, so `img-src` must allow `data:` (the library's image rendering already requires it). In the core API, pass `watermark` to `createViewer()` (or call `setWatermark()`); it is a viewer option, not a `renderDocument()` option. The `WatermarkOptions` type is exported from both entry points.
+
+### PDF forms
+
+A PDF with AcroForm fields is shown with **real inputs** instead of a picture of them: text fields, multiline text, check boxes, radio buttons, drop-downs and lists. It works out of the box, with no option to turn on; a PDF without fields is drawn exactly as before.
+
+```tsx
+import { useRef } from 'react'
+import { DocViewer, type ViewerHandle } from 'omni-doc-viewer/react'
+
+function Application({ file }: { file: File }) {
+  const viewer = useRef<ViewerHandle>(null)
+
+  async function submit() {
+    const values = await viewer.current!.getFormValues()   // { fullName: 'Ada', subscribe: true, plan: 'pro', ... }
+    const pdf = await viewer.current!.getFilledBytes()     // Uint8Array: the PDF with those values written into it
+    await fetch('/api/forms', { method: 'POST', body: pdf })
+  }
+
+  return (
+    <>
+      <DocViewer
+        ref={viewer}
+        source={file}
+        pagination
+        onFormChange={(values) => console.log('edited', values)}   // every keystroke and click
+      />
+      <button onClick={() => viewer.current!.setFormValues({ fullName: 'Ada Lovelace', plan: 'team' })}>Prefill</button>
+      <button onClick={submit}>Send</button>
+    </>
+  )
+}
+```
+
+Without React, the same methods are on the [`createViewer()`](#createvieweroptions--the-viewer-controller) controller, and `onFormChange` is one of its options (or of `renderDocument()`'s). On a `RenderResult` they are `getFormFields()`, `getFormValues()`, `setFormValues()`, `getFilledBytes()` and `hasFormChanges()`, present only for a PDF that has fields.
+
+**Option.** `pdf={{ forms: false }}` keeps the static look: the field values are painted into the page and cannot be edited (and the form methods below do nothing). Default `true`.
+
+| Method | What it does |
+|---|---|
+| `getFormFields()` | Promise of the fields in page order: `{ name, type, value, options?, multiple?, readOnly, required, page }`. `type` is `'text'`, `'multiline'`, `'checkbox'`, `'radio'`, `'combo'` (drop-down) or `'list'`. `options` (`{ value, label }[]`) is set for radio groups, drop-downs and lists. `page` is 1-based. Resolves `[]` for any other document. |
+| `getFormValues()` | Promise of every field's value, keyed by the field's full name. |
+| `setFormValues(values)` | Set values by name; the pages on screen are redrawn. Unknown names and values that do not fit the field (a string for a check box, an option the field does not have) are ignored. Read-only fields can be set (it is your prefill; the reader still cannot edit them). A radio group cannot be set to `null`: the promise rejects with a `TypeError` and nothing is written, because a PDF saved by pdf.js cannot say "no button selected". It does not call `onFormChange`. |
+| `getFilledBytes()` | Promise of the PDF with the entered values written into it (pdf.js `saveDocument()`), or a copy of the original bytes while nothing was changed. |
+| `onFormChange(values)` | Option / prop: called after the *reader* changes a field (every keystroke in a text field, each click on a check box, radio button or choice), with all values. Not called by `setFormValues()`. |
+
+What a value is: `text` and `multiline` a string, `checkbox` a boolean, `radio` the export value of the selected button (or `null`), `combo` the selected option's value (or `null`), `list` the selected value (or `null`), or an array of them when the list allows several (`multiple: true`). Values are plain data: they are shown with `value` / `textContent` and never as HTML, so a value like `<img src=x onerror=...>` is just text.
+
+**What it does for you**
+
+- *Values are kept.* They live in pdf.js's annotation storage, not in the page elements, so they survive pages being freed when they scroll far away (virtualization), zoom (including the re-raster after it) and rotation.
+- *Download and print.* `download()` saves the PDF with the entered values (`getFilledBytes()`) once any field was changed, and `print()` prints that PDF; with a [watermark](#watermark) the page images are drawn with the values. Until then both use the original file, exactly as for any PDF. If the filled PDF cannot be made, nothing is saved or printed and `onWarning` gets `pdf/forms-save-failed` (the unfilled file is never handed out in its place).
+- *Looks and keyboard.* Inputs take their tint, focus ring and "required" outline from the theme tokens (`--odv-accent`, `--odv-accent-ring`, `--odv-error`), show a visible focus ring, and are reached with <kbd>Tab</kbd> in page order (each input has an `aria-label`: the field's tooltip, else its name). Plain keys typed in a field (arrows, <kbd>Home</kbd>, <kbd>PageDown</kbd>, <kbd>f</kbd>…) are not viewer shortcuts. In paged mode only the shown page's fields can be reached; in continuous mode pages far from the viewport are not drawn, so <kbd>Tab</kbd> from the last drawn field goes on to whatever follows the viewer.
+- *Watermark.* The [watermark](#watermark) stays on top of the page and does not take clicks, so the fields under it can be clicked and typed into.
+
+**Limits**
+
+- **No PDF JavaScript.** Calculations, field formatting and validation, show/hide scripts and button actions that run code are not run (`enableScripting` is off, the pdf.js sandbox is never created). A field shows the value that is stored, not a formatted one. Push buttons that open a link or jump to a page work; "submit" buttons do nothing (collect the data with `getFormValues()` or `getFilledBytes()` instead).
+- **No XFA.** Forms made with Adobe's XFA technology (also called "dynamic forms") are not drawn as forms; a hybrid file shows its AcroForm fallback.
+- **Signature fields are not supported**: they are not listed, cannot be signed, and are drawn as in the file.
+- Only AcroForm fields that have a name are listed. Several widgets with the same name (a radio group, one value shown on two pages) are one field.
+- Two viewers showing the same form on one page share field names, and pdf.js looks fields up by name in the whole document, so values you type into one can leak into the other. Show one form per page.
+- Zooming or rotating redraws the page, so a field loses keyboard focus (its value is kept).
+- **What the reader typed lives in the open document.** Loading again throws it away: a new `source`, and in React a change of `theme`, `labels` (translations) or the `pdf` / other tuning values, reload the document. To keep entries across that, save them with `getFormValues()` (for example in `onFormChange`) and put them back with `setFormValues()` once the new document has loaded (`onLoad`).
+- **Thumbnails show the file's own values**, not what has been entered (they are drawn from the original page). The page images printed for a watermarked PDF do show the entered values.
+- A PDF whose only fields are signatures or push buttons is not treated as a form (`capabilities.forms` is `false`): it is drawn as any PDF.
+- A page whose form layer cannot be built is shown as a static page (the fields painted as in the file, no inputs) and `onWarning` gets `pdf/forms-layer-failed` once.
+- Annotations the page keeps in their own canvas (notes and stamps with the NoRotate flag) stay visible but, as without forms, are only a picture: no popup, not clickable.
+- Saving goes through pdf.js's `saveDocument()`, which writes the values into the file and regenerates the text fields' appearance; other tools may lay a field out a little differently.
 
 ### Thumbnails sidebar
 
@@ -882,11 +954,11 @@ interface ViewerState {
   viewMode: 'paged' | 'continuous'
   progress?: { loaded: number; total?: number }
   search: { query: string; status: 'idle' | 'searching' | 'done'; total: number; current: number; caseSensitive: boolean; wholeWord: boolean }
-  capabilities: { paged: boolean; zoom: boolean; print: boolean; rotate: boolean; search: boolean; thumbnails: boolean; outline: boolean; rescale: boolean }
+  capabilities: { paged: boolean; zoom: boolean; print: boolean; rotate: boolean; search: boolean; thumbnails: boolean; outline: boolean; rescale: boolean; forms: boolean }
 }
 ```
 
-The controller has the same methods as the React [`ViewerHandle`](#imperative-api-ref) (except `toggleFullscreen()`, which is React-level) plus `load(source, overrides?)`, `reload()`, `getResult()`, `setWatermark(watermark)` and `destroy()`. Its options also take `onSelectionChange` and `watermark` (see [Text extraction & selection](#text-extraction--selection) and [Watermark](#watermark)).
+The controller has the same methods as the React [`ViewerHandle`](#imperative-api-ref) (except `toggleFullscreen()`, which is React-level) plus `load(source, overrides?)`, `reload()`, `getResult()`, `setWatermark(watermark)` and `destroy()`. Its options also take `onSelectionChange`, `watermark` and `onFormChange` (see [Text extraction & selection](#text-extraction--selection), [Watermark](#watermark) and [PDF forms](#pdf-forms)); `handleKeyDown()` leaves plain keys alone while the focus is in a form field.
 
 ### `RenderResult`
 
@@ -910,6 +982,11 @@ interface RenderResult {
   search?: SearchProvider                      // in-document search
   thumbnails?: ThumbnailProvider               // page thumbnails
   outline?: OutlineProvider                    // table of contents: items() and goTo(item); only set when the document has entries
+  getFormFields?(): Promise<PdfFormField[]>    // PDF forms: only set for a PDF that has fillable fields (and pdf.forms !== false)
+  getFormValues?(): Promise<Record<string, PdfFormValue>>
+  setFormValues?(values): Promise<void>
+  getFilledBytes?(): Promise<Uint8Array>       // the PDF with the entered values written into it
+  hasFormChanges?(): boolean                   // true once a field was changed by the reader or setFormValues()
 }
 ```
 
@@ -1065,6 +1142,7 @@ interface RenderTuning {
     cMapUrl?, standardFontDataUrl?, wasmUrl?, iccUrl?: string // per-folder overrides
     legacy?: boolean             // use pdfjs-dist/legacy for older browsers. Default false
     annotations?: boolean        // clickable links (URLs + internal jumps). Default true
+    forms?: boolean              // fillable AcroForm fields as real inputs (see PDF forms). Default true
     externalLinkTarget?: '_blank' | '_self' // Default '_blank'
     maxRenderedPages?: number    // memory cap on simultaneously rasterized pages. Default 12
     rangeLoading?: boolean | { chunkSize?: number; autoFetch?: boolean } // open URL sources in pieces (HTTP Range). Default true
@@ -1272,6 +1350,8 @@ Warning codes currently emitted:
 | `pptx/slide-order-unknown` | Rendered slides couldn't be mapped to `p:sldIdLst`; shown in engine (file-name) order. |
 | `pptx/empty-deck` | The presentation genuinely has no slides. |
 | `pdf/worker-fallback-cdn` | The bundled worker couldn't be loaded; the CDN copy of the same version is used. |
+| `pdf/forms-save-failed` | A PDF form was filled in, but the filled PDF could not be made (pdf.js `saveDocument()` failed), so `download()` / `print()` did nothing instead of handing out the unfilled file; `message` has the reason. |
+| `pdf/forms-layer-failed` | The form fields of a PDF page could not be built (pdf.js threw); that page is drawn as a static page, without inputs, and the rest of the document is unaffected. Reported once per document. |
 | `pdf/fake-worker` | No worker could be loaded; pdf.js runs on the main thread (slow). Set `pdf.workerSrc` or enable `pdf.workerFallbackCdn`. |
 | `pdf/range-failed` | A PDF read [in pieces](#big-pdfs-from-a-url-range-loading) could not get a part it needed after it had opened (network failure, a server that stopped honouring `Range`, a changed file); the document is closed because nothing more can be shown. `details = { cause }`. While the document is still opening the same problem rejects `renderDocument` instead. |
 | `print/fetch-failed` / `download/fetch-failed` | The rest of a PDF read in pieces could not be fetched, so it was not printed / downloaded. |
@@ -1506,6 +1586,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
 - **RTF becomes DOM, never markup.** The parser is iterative (deep nesting or a huge `\bin` length can't hang or overflow it), the page is built with `createElement`/`textContent` only, and links are limited to `http`, `https` and `mailto`.
 - **TIFF files are bounds-checked before decoding.** The image directory is read by the library itself with every count, offset and dimension validated (utif2's own parser is only given validated pixel data), so a hostile file can't ask for billions of values or a gigapixel canvas; the total tag data read, the number of directories visited and overlapping directories/value ranges are capped across the whole file, not per tag.
 - **Markdown and HTML are sanitized.** Untrusted Markdown can contain raw HTML; the generated HTML is run through **DOMPurify** before it touches the DOM, stripping `<script>`, inline event handlers (`onerror`, …), `javascript:`/`vbscript:` URLs and `<iframe>`s. Syntax highlighting never uses `innerHTML`: highlighted code is rebuilt from `createElement`/text nodes and only used when its text equals the source. HTML files are sanitized the same way **and** displayed inside an `<iframe sandbox>` with every permission off, so nothing in them can run, navigate, or reach your page.
+- **PDF form values are data, not markup.** A field's value (from the file, typed by the reader or set with `setFormValues()`) reaches the page only through `value`, `textContent` and attributes, never `innerHTML`, and PDF JavaScript is never run (the pdf.js scripting sandbox is not created), so a value such as `<img src=x onerror=...>` is shown as text. Checked in `test/browser/pdf.forms.test.ts`.
 - **No `eval`, no remote code.** Rendering engines parse bytes; they don't execute document scripts.
 - **Undecodable/missing images fail closed** — e.g. a PPTX metafile that can't be rasterized is hidden rather than rendered as a broken element.
 - **Runtime dependencies are kept advisory-free.** CI fails on any High/Critical advisory in the production dependency tree (`pnpm audit --prod`). Spreadsheets use SheetJS CE 0.20.x via `@e965/xlsx` (an unmodified republish of the official release, which is no longer pushed to npm) — it contains the prototype-pollution and ReDoS fixes that the npm `xlsx@0.18.5` package lacks.
@@ -1517,6 +1598,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
 - **PDF text layer** (on by default) makes PDFs **selectable, searchable, and readable by screen readers** — not just an image of a page.
 - Each PDF page is a labelled region (`role="region"`, `aria-label="Page N"`; translatable through `labels.pageLabel`).
 - Toolbar controls have `aria-label`s and are keyboard-operable; the viewport is focusable and responds to arrow/Page/Home/End keys and the [shortcuts](#page-navigation-pagination).
+- PDF form fields are native inputs: each has an accessible name (the field's tooltip or name), a required field is marked `aria-required`, a visible focus ring follows the theme, and <kbd>Tab</kbd> walks the fields in page order ([details](#pdf-forms)).
 - The error state uses `role="alert"`.
 
 ---

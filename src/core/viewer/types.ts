@@ -11,6 +11,8 @@ import type {
   RenderTuning,
   RenderWarning,
   OutlineItem,
+  PdfFormField,
+  PdfFormValue,
   WatermarkOptions,
 } from '../types'
 import type { RenderMessages } from '../messages'
@@ -60,6 +62,8 @@ export interface ViewerCapabilities {
   outline: boolean
   /** The renderer can re-rasterize at a new scale (crisp zoom). */
   rescale: boolean
+  /** The document is a PDF with fillable form fields (and `pdf.forms` is not `false`). */
+  forms: boolean
 }
 
 export interface ViewerSearchState {
@@ -157,6 +161,12 @@ export interface ViewerOptions extends RenderTuning {
    */
   onSelectionChange?: (selection: DocumentSelection | null) => void
   /**
+   * PDF forms: called after the reader changes a field, with the values of all fields keyed by field name
+   * (every keystroke in a text field, each click on a checkbox, radio button or choice). Not called for
+   * `setFormValues()`.
+   */
+  onFormChange?: (values: Record<string, PdfFormValue>) => void
+  /**
    * Repeated, rotated text laid over every page (or the whole content of
    * page-less formats); also printed. A visual deterrent only: downloads are
    * the original file. Change it later with `setWatermark()`.
@@ -223,8 +233,26 @@ export interface ViewerController {
    */
   goToOutlineItem(item: OutlineItem): Promise<void>
 
+  /** Print. A PDF form is printed with the values the reader entered. */
   print(): void
+  /** Download. A PDF form that was filled in is saved with its values (see `getFilledBytes()`); anything else is the original. */
   download(filename?: string): void
+
+  /** PDF forms: the document's fillable fields, in page order. Empty for any other document. */
+  getFormFields(): Promise<PdfFormField[]>
+  /** PDF forms: every field's current value keyed by field name. Empty for any other document. */
+  getFormValues(): Promise<Record<string, PdfFormValue>>
+  /**
+   * PDF forms: set field values by name. Unknown names and values that do not fit the field are ignored; pages
+   * on screen are redrawn. Read-only fields can be set. A radio group cannot be set to `null` (rejects with a
+   * `TypeError`, nothing is written). Does not call `onFormChange`.
+   */
+  setFormValues(values: Record<string, PdfFormValue>): Promise<void>
+  /**
+   * The bytes `download()` saves: for a PDF form with entered values, the PDF with those values written into
+   * it; otherwise the original bytes. Rejects when no document is loaded.
+   */
+  getFilledBytes(): Promise<Uint8Array>
 
   /**
    * Plain text of one page (sheet, for spreadsheets), or of the whole document

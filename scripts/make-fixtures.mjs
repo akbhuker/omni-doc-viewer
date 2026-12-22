@@ -8,7 +8,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { makeChartPptx, makeImagePptx, makeDeck4x3, makePasswordPdf, makeManyPagesPdf, makeLinksPdf, makeOutlinePdf, makeRotatedPagesPdf, makeHeadingsDocx, makeTitledPptx, makeLargeDocx, makeLargePptx, makeBigPdf } from './lib/samples.mjs'
+import { makeChartPptx, makeImagePptx, makeDeck4x3, makePasswordPdf, makeManyPagesPdf, makeLinksPdf, makeOutlinePdf, makeRotatedPagesPdf, makeFormPdf, makeNonFillablePdf, makeHeadingsDocx, makeTitledPptx, makeLargeDocx, makeLargePptx, makeBigPdf } from './lib/samples.mjs'
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures', 'generated')
 
@@ -22,6 +22,8 @@ async function main() {
   await writeFile(join(OUT, 'links.pdf'), await makeLinksPdf())
   await writeFile(join(OUT, 'outline.pdf'), await makeOutlinePdf())
   await writeFile(join(OUT, 'rotated-pages.pdf'), await makeRotatedPagesPdf())
+  await writeFile(join(OUT, 'form.pdf'), await makeFormPdf())
+  await writeFile(join(OUT, 'non-fillable.pdf'), await makeNonFillablePdf())
   await writeFile(join(OUT, 'headings.docx'), await makeHeadingsDocx())
   await writeFile(join(OUT, 'titled.pptx'), await makeTitledPptx())
   await writeFile(join(OUT, 'large.docx'), await makeLargeDocx({ pages: 300 }))

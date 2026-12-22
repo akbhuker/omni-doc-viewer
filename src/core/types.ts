@@ -244,6 +244,14 @@ export interface PdfTuning {
   legacy?: boolean
   /** Render link annotations (clickable URLs and internal jumps). Default `true`. */
   annotations?: boolean
+  /**
+   * Show a PDF's AcroForm fields (text, multiline, checkbox, radio, drop-down, list) as real inputs the
+   * reader can fill in. Values live in pdf.js's `annotationStorage`, so they survive scrolling pages out of
+   * view, zoom and rotation, and are saved by `getFilledBytes()` / `download()`. `false` keeps the static
+   * look (the field values are painted into the page and cannot be edited). PDF JavaScript is never run
+   * (`enableScripting` stays off) and XFA forms are not supported. Default `true`.
+   */
+  forms?: boolean
   /** Where external links open. Default `'_blank'`. */
   externalLinkTarget?: '_blank' | '_self'
   /**
@@ -308,6 +316,39 @@ export interface DocxTuning {
   ignoreHeight?: boolean
   /** Skip embedded fonts. Default `false`. */
   ignoreFonts?: boolean
+}
+
+/** The kinds of PDF form field the viewer lets you fill in. Push buttons and signature fields are not listed. */
+export type PdfFormFieldType = 'text' | 'multiline' | 'checkbox' | 'radio' | 'combo' | 'list'
+
+/**
+ * What a field holds. `text` / `multiline`: a string. `checkbox`: `true` when checked. `radio`: the export value
+ * of the selected button, or `null`. `combo`: the selected option's value, or `null`. `list`: the selected
+ * option's value or `null`, or (when {@link PdfFormField.multiple}) an array of the selected values.
+ */
+export type PdfFormValue = string | boolean | string[] | null
+
+/** One choice of a radio group, drop-down or list: `value` is what is stored, `label` what the reader sees. */
+export interface PdfFormOption {
+  value: string
+  label: string
+}
+
+/** A fillable field of a PDF (see {@link RenderResult.getFormFields}). */
+export interface PdfFormField {
+  /** The field's full name (`parent.child` for nested fields); the key of `getFormValues()`. */
+  name: string
+  type: PdfFormFieldType
+  /** The current value, including what the reader has typed. */
+  value: PdfFormValue
+  /** The choices of a `radio`, `combo` or `list` field. */
+  options?: PdfFormOption[]
+  /** A `list` that allows more than one selection (its value is then an array). */
+  multiple?: boolean
+  readOnly: boolean
+  required: boolean
+  /** 1-based page of the field's first widget. */
+  page: number
 }
 
 /**
@@ -375,6 +416,12 @@ export interface RenderOptions extends RenderTuning {
   messages?: Partial<RenderMessages>
   /** Called if rendering fails. The returned promise also rejects. */
   onError?: (error: Error) => void
+  /**
+   * PDF forms: called after the reader changes a field (every keystroke in a text field, each click on a
+   * checkbox, radio button or choice) with the values of all fields, keyed by field name. Not called for
+   * `setFormValues()`.
+   */
+  onFormChange?: (values: Record<string, PdfFormValue>) => void
   /**
    * Called for recoverable problems the renderer worked around. Useful for
    * diagnostics and bug reports; rendering continues.
@@ -453,6 +500,27 @@ export interface RenderResult {
   thumbnails?: ThumbnailProvider
   /** Document outline / table of contents (see {@link OutlineProvider}). Present only when the document has entries. */
   outline?: OutlineProvider
+  /**
+   * PDF forms (present only for a PDF that has fillable fields and `pdf.forms` is not `false`).
+   * The fields, in page order. Resolves once the document's widgets have been read.
+   */
+  getFormFields?(): Promise<PdfFormField[]>
+  /** PDF forms: every field's current value, keyed by field name. */
+  getFormValues?(): Promise<Record<string, PdfFormValue>>
+  /**
+   * PDF forms: set field values by name. Unknown names and values that do not fit the field (a string for a
+   * checkbox, an option that does not exist) are ignored. Rendered pages are redrawn with the new values.
+   * Read-only fields can be set (the reader cannot change them). A radio group cannot be set to `null`: that
+   * rejects with a `TypeError` and nothing is written (a saved PDF could not say "none selected").
+   */
+  setFormValues?(values: Record<string, PdfFormValue>): Promise<void>
+  /**
+   * PDF forms: the PDF with the current field values written into it (pdf.js `saveDocument()`), or the
+   * original bytes when nothing was changed.
+   */
+  getFilledBytes?(): Promise<Uint8Array>
+  /** PDF forms: `true` once the reader or `setFormValues()` has changed a field. */
+  hasFormChanges?(): boolean
   /**
    * Subscribe to "page N was (re)rendered" — virtualized renderers re-create
    * page content as it scrolls into view. Returns an unsubscribe function.
