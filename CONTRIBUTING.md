@@ -74,7 +74,9 @@ omni-doc-viewer/
 │  │  ├─ range.ts              #   HTTP Range reading: checks every piece the server sends; tests: test/dom/source-range.test.ts, test/unit/range.test.ts
 │  │  ├─ types.ts              #   all public types and error classes
 │  │  ├─ mime.ts               #   MIME/extension tables
-│  │  ├─ viewer/               #   download/print helpers (used by the React toolbar)
+│  │  ├─ viewer/               #   the viewer controller, download/print helpers, and the shell the non-React wrappers share:
+│  │  │                          #   mount.ts (mountViewer: stage, loading/error/password states, reload rules) and events.ts
+│  │  │                          #   (the CustomEvents); tests: test/dom/mount.test.ts
 │  │  ├─ annotate/             #   highlights and comments (format-independent): model.ts (validation + coordinates),
 │  │  │                          #   store.ts (the list), layer.ts (the drawing), ui.ts (menu + comment box), manager.ts (glue),
 │  │  │                          #   canvas.ts (painting highlights into a printed page image)
@@ -94,10 +96,15 @@ omni-doc-viewer/
 │  │     ├─ image.ts, text.ts, markdown.ts, csv.ts
 │  │     ├─ code.ts            #     source code / JSON: chunked rows + line numbers
 │  │     └─ code-highlight.ts  #     highlight.js (lazy, one grammar), shared with Markdown fences
-│  └─ react/                   # React wrapper ("omni-doc-viewer/react")
-│     ├─ DocViewer.tsx         #   <DocViewer> component
-│     ├─ Toolbar.tsx           #   pagination toolbar
-│     └─ styles.ts, icons.tsx
+│  ├─ react/                   # React wrapper ("omni-doc-viewer/react")
+│  │  ├─ DocViewer.tsx         #   <DocViewer> component
+│  │  ├─ Toolbar.tsx           #   pagination toolbar
+│  │  └─ styles.ts, icons.tsx
+│  ├─ vue/                     # Vue 3 wrapper ("omni-doc-viewer/vue"): DocViewer.ts is defineComponent + h, no .vue file
+│  ├─ svelte/                  # Svelte action ("omni-doc-viewer/svelte"): docViewer(node, options), no Svelte dependency
+│  └─ element/                 # web component ("omni-doc-viewer/element" and ".../element/define")
+│     ├─ index.ts              #   defineDocViewerElement(): the <omni-doc-viewer> class, created only when called
+│     └─ define.ts             #   registers the default tag; the one file in "sideEffects"
 ├─ test/
 │  ├─ unit/                    # pure functions, Node (detection, parsers…)
 │  ├─ dom/                     # renderers + React components in happy-dom
@@ -113,7 +120,7 @@ Key ideas:
 
 - **Everything runs in the browser.** No server, no uploads. Don't add code that needs one.
 - **Engines are lazy.** Each renderer does `await import('engine')` so consumers only ship what they use. Keep it that way.
-- **Core first, React second.** Put logic in `src/core` and keep `src/react` a thin wrapper, so Vue/Svelte/vanilla users get the same features.
+- **Core first, wrappers second.** Put logic in `src/core` and keep `src/react`, `src/vue`, `src/svelte` and `src/element` thin wrappers, so every framework gets the same features. The Vue, Svelte and element wrappers all sit on `mountViewer()` (`src/core/viewer/mount.ts`): a change to how options reload a document, or to the loading / error / password states, goes there, once. (The React wrapper has its own toolbar and its own copy of those rules in `src/react/useViewer.ts`; keep the two in step.)
 - **Form values live in pdf.js, not in the page.** A fillable PDF's inputs are built by pdf.js's `AnnotationLayer` (`renderForms: true`); what the reader types goes into pdf.js's `annotationStorage` (a map from a widget's id to `{ value }`), and every time a page is drawn again (scrolled away and back, zoomed, rotated) the layer reads it from there. So never keep a value only in an `<input>`, and never put one into markup: set `value` / `textContent` / attributes. `src/core/renderers/pdf/forms.ts` turns widgets and that storage into `getFormFields()` / `getFormValues()` and writes `setFormValues()` back; it has no DOM, so it is tested in plain Node (`test/unit/pdf-forms.test.ts`). The real thing, with typing, scrolling away and saving, is tested against the generated `test/fixtures/generated/form.pdf` (`pnpm fixtures`; built with pdf-lib in `scripts/lib/samples.mjs`, `makeFormPdf()`) in `test/browser/pdf.forms.test.ts`. Three pdf.js details that are easy to trip over, each covered by a test: a text field with text in the file's appearance is shown from that text, not from the storage, unless `textContent` is cleared first (an edit would be lost on the next draw); a choice field must be stored as an array (a string selects every option it contains, so `form-session.ts` rewrites the strings pdf.js writes and copies a pick to a field's other widgets); an annotation with its own canvas (NoRotate notes and stamps) needs an element in the layer to be placed, which `keepOwnCanvasOnly()` in `index.ts` reduces to the bare canvas; a radio group cannot be saved as "none selected", so `setFormValues()` refuses `null` for one; and check boxes and radio buttons are drawn onto canvases of their own that need the `annotationCanvasMap` passed to both `page.render()` and the layer. PDF JavaScript stays off (`enableScripting: false`) on purpose.
 - **Fail loudly, not silently.** A renderer that can't render must throw a `RenderError` with a `code`; a problem it worked around goes through `warn()` (→ `onWarning`).
 
@@ -206,8 +213,10 @@ git checkout -b fix/pptx-zero-slides     # or feat/…, docs/…, refactor/…, 
 | change how a file's format is detected | `src/core/detect.ts` (+ `test/unit/detect.test.ts`) |
 | change how URLs/Files are loaded | `src/core/source.ts` |
 | add an option to `renderDocument()` / `<DocViewer>` | `src/core/types.ts` (types) → renderer → `src/react/DocViewer.tsx` (prop) → README |
-| change the toolbar | `src/react/Toolbar.tsx`, styles in `src/react/styles.ts` |
-| change keyboard shortcuts, focus or screen-reader announcements | shortcuts in `onKeyDown` of `src/react/DocViewer.tsx` and `handleKeyDown` in `src/core/viewer/controller.ts`; toolbar arrow keys in `src/react/Toolbar.tsx`; spoken messages in `src/react/useAnnouncements.ts` and `src/react/labels.ts`; thumbnail list `src/core/viewer/thumbnails.ts`; outline tree `src/core/viewer/outline.ts` |
+| change the toolbar | `src/react/Toolbar.tsx`, styles in `src/react/styles.ts` (the Vue / Svelte / element wrappers have no toolbar) |
+| change keyboard shortcuts, focus or screen-reader announcements | shortcuts in `onKeyDown` of `src/react/DocViewer.tsx` (and of `src/core/viewer/mount.ts` for the Vue / Svelte / element wrappers) and `handleKeyDown` in `src/core/viewer/controller.ts`, with what counts as typing in `src/core/viewer/keys.ts`; toolbar arrow keys in `src/react/Toolbar.tsx`; spoken messages in `src/react/useAnnouncements.ts` and `src/react/labels.ts`; thumbnail list `src/core/viewer/thumbnails.ts`; outline tree `src/core/viewer/outline.ts` |
+| add an option to the Vue / Svelte / element wrappers | `MountOptions` in `src/core/viewer/mount.ts` → the props in `src/vue/DocViewer.ts`, `VALUE_PROPS` (and `ATTRIBUTES` for an attribute) in `src/element/index.ts` → README ("Vue", "Svelte", "Web component") |
+| add a viewer event | `src/core/viewer/events.ts` (name, detail type, dispatcher), the `emits` in `src/vue/DocViewer.ts`, the README event lists |
 | change download/print | `src/core/viewer/download.ts`, `src/core/viewer/print.ts` |
 | change fillable PDF forms | which values a field has and how `setFormValues()` writes them: `src/core/renderers/pdf/forms.ts` (pure, tested in `test/unit/pdf-forms.test.ts`); reading the fields, `onFormChange` and saving: `src/core/renderers/pdf/form-session.ts`; how the page draws them: the annotation layer in `src/core/renderers/pdf/index.ts` and the input styles in `css.ts`; which bytes download/print use: `src/core/viewer/controller.ts` |
 | change highlights and comments | `src/core/annotate/` (see below); the PDF renderer only asks it for a layer per page (`src/core/renderers/pdf/index.ts`, search for `annot`) |
@@ -455,6 +464,27 @@ Before you commit:
 pnpm verify          # lint + typecheck + unit/dom tests
 pnpm test:browser    # if you touched a renderer, the worker setup, or fetching
 pnpm build           # make sure the library still builds (dist/)
+```
+
+**Working on the Vue, Svelte or web-component wrappers?** They have no toolbar and no
+framework-specific logic of their own: they pass options to `mountViewer()` and turn its callbacks into
+the framework's events. The tests mirror that:
+
+- `test/dom/mount.test.ts`: the shared shell (states, password form, reload rules).
+- `test/dom/vue.DocViewer.test.ts` (uses `@vue/test-utils`), `test/dom/svelte.action.test.ts` and
+  `test/dom/element.test.ts`: props/attributes to options, a changed source reloads, events, cleanup.
+  They replace `renderDocument` with a fake (`test/helpers/fake-render.ts`), so they are fast and need no browser.
+- `test/browser/element.test.ts`: `<omni-doc-viewer src=...>` renders a real PDF and Word file.
+- `test/unit/framework-entries.test.ts`: importing the entries on a server is harmless, and (after
+  `pnpm build`) every entry in `dist/` has its types, shares one copy of the core and does not pull in React.
+
+Adding a new entry point? Put it in `tsup.config.ts` and in `package.json` `"exports"` with nested
+conditions (`import` gets the `.d.ts`, `require` gets the `.d.cts`), add it to `"typesVersions"` (for
+older `moduleResolution: node`), and list it in `test/unit/framework-entries.test.ts`.
+
+```bash
+pnpm exec vitest run --project dom test/dom/element.test.ts
+pnpm exec vitest run --project browser --browser.name=chromium test/browser/element.test.ts
 ```
 
 Spreadsheets run in a Web Worker (`src/core/renderers/xlsx/xlsx.worker.ts`), so `pnpm test`

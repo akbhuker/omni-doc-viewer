@@ -14,6 +14,22 @@ export type {
   DocumentSelection,
   SelectionRect,
 } from './viewer/types'
+export {
+  mountViewer,
+  createViewerApi,
+  DEFAULT_MOUNT_LABELS,
+  type MountOptions,
+  type MountLabels,
+  type ViewerMount,
+  type ViewerApi,
+} from './viewer/mount'
+export {
+  eventCallbacks,
+  DOC_VIEWER_EVENTS,
+  type DocViewerEvent,
+  type DocViewerEventName,
+  type DocViewerEventDetail,
+} from './viewer/events'
 export { downloadDocument, resolveDocumentUrl } from './viewer/download'
 export { printDocument } from './viewer/print'
 export {

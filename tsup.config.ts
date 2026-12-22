@@ -2,7 +2,7 @@ import { defineConfig } from 'tsup'
 
 // Heavy engines stay external so the consumer's bundler code-splits them
 // (they are dynamically imported inside each renderer).
-const external = ['react', 'react-dom', 'pdfjs-dist', 'docx-preview', '@e965/xlsx', 'pptx-preview', 'utif2']
+const external = ['react', 'react-dom', 'vue', 'pdfjs-dist', 'docx-preview', '@e965/xlsx', 'pptx-preview', 'utif2']
 
 const worker = 'src/core/renderers/xlsx/xlsx.worker.ts'
 
@@ -11,6 +11,10 @@ export default defineConfig([
     entry: {
       index: 'src/core/index.ts',
       'react/index': 'src/react/index.ts',
+      'vue/index': 'src/vue/index.ts',
+      'svelte/index': 'src/svelte/index.ts',
+      'element/index': 'src/element/index.ts',
+      'element/define': 'src/element/define.ts',
     },
     format: ['esm', 'cjs'],
     dts: true,
