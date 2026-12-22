@@ -170,3 +170,40 @@ describe('print with a watermark: PDF', () => {
     expect(frame().getAttribute('src')).toBe('about:blank')
   })
 })
+
+describe('print a PDF with highlights (no watermark)', () => {
+  it('prints page images (the renderer paints the highlights in) and no watermark overlay', async () => {
+    const renderPageImage = vi.fn(async (n: number) => jpeg(n))
+    printDocument({ type: 'pdf', host: null, annotated: true, renderPageImage, pageCount: 2 })
+    await vi.waitFor(() => expect(document.body.querySelector('iframe')).not.toBeNull())
+    expect(renderPageImage).toHaveBeenCalledTimes(2)
+    const doc = frameDoc()
+    expect(doc.querySelectorAll('.odv-print-pdfpage')).toHaveLength(2)
+    expect(doc.querySelectorAll('[data-odv-watermark]')).toHaveLength(0)
+  })
+
+  it('prints the original file when nothing is annotated or the renderer cannot rasterize', () => {
+    const onWarning = vi.fn()
+    printDocument({ type: 'pdf', host: null, bytes: new Uint8Array([1]), annotated: true, pageCount: 2, onWarning })
+    expect(frame().getAttribute('src')).toBe('about:blank')
+    expect(onWarning).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the file, with a warning, when a page fails', async () => {
+    const onWarning = vi.fn()
+    printDocument({
+      type: 'pdf',
+      host: null,
+      bytes: new Uint8Array([1]),
+      annotated: true,
+      renderPageImage: async () => {
+        throw new Error('boom')
+      },
+      pageCount: 1,
+      onWarning,
+    })
+    await vi.waitFor(() => expect(onWarning).toHaveBeenCalled())
+    expect(onWarning.mock.calls[0]![0]).toMatchObject({ code: 'print/annotations-skipped' })
+    expect(frame().getAttribute('src')).toBe('about:blank')
+  })
+})

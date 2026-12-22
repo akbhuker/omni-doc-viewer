@@ -9,8 +9,11 @@ export interface SelectionContext {
   pages: () => HTMLElement[]
   /** Page to report when the selection is not inside one of `pages` (spreadsheet sheet, single-flow formats). */
   currentPage: () => number
-  /** View rotation applied natively by the renderer; rects are reported in the unrotated page. */
-  rotation: () => Rotation
+  /**
+   * View rotation applied natively by the renderer; rects are reported in the unrotated page. Given the page
+   * (1-based) when the rects are on a page box, for a renderer that turns pages by different amounts.
+   */
+  rotation: (page?: number) => Rotation
 }
 
 /** Client rects of the text a range covers (text boxes only, not the element boxes Range.getClientRects adds). */
@@ -89,7 +92,6 @@ export function readSelection(ctx: SelectionContext): DocumentSelection | null {
   const pageEls = ctx.pages()
   const boxes = pageEls.length ? pageEls : [host]
   const boxRects = boxes.map((b) => b.getBoundingClientRect())
-  const rotation = ctx.rotation()
 
   const rects: SelectionRect[] = []
   const raw = textRects(range).sort((a, b) => a.top - b.top || a.left - b.left)
@@ -104,7 +106,8 @@ export function readSelection(ctx: SelectionContext): DocumentSelection | null {
     const y = clamp((r.top - b.top) / b.height)
     const w = Math.min(1 - x, r.width / b.width)
     const h = Math.min(1 - y, r.height / b.height)
-    rects.push({ page: pageEls.length ? i + 1 : ctx.currentPage(), ...unrotate({ x, y, width: w, height: h }, rotation) })
+    const page = pageEls.length ? i + 1 : ctx.currentPage()
+    rects.push({ page, ...unrotate({ x, y, width: w, height: h }, ctx.rotation(pageEls.length ? page : undefined)) })
   }
 
   const startBox = boxes.findIndex((b) => b.contains(range.startContainer))

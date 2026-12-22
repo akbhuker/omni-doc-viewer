@@ -39,6 +39,7 @@ import { DocViewer } from 'omni-doc-viewer/react'
   - [Text extraction & selection](#text-extraction--selection)
   - [Watermark](#watermark)
   - [PDF forms](#pdf-forms)
+  - [Annotations (highlights and comments)](#annotations-highlights-and-comments)
   - [Theming, dark mode & CSP](#theming-dark-mode--csp)
   - [Customizing the toolbar & translations](#customizing-the-toolbar--translations)
 - [Core API (framework-agnostic)](#core-api-framework-agnostic)
@@ -104,6 +105,7 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Opt-in page navigation** — a polished, responsive toolbar: prev/next, jump-to-page, zoom, fit-width, fit-page, fullscreen, download, print, and a paged ⇄ continuous toggle, with keyboard shortcuts for zoom, print and fullscreen.
 - **Text extraction & selection events** — `getText()` returns the plain text of a page or the whole document (even PDF pages that were never rendered, spreadsheets as TSV), and `onSelectionChange` reports what the user selected with page-relative rectangles you can store as citations or annotations ([details](#text-extraction--selection)).
 - **Watermarks** — a repeated, rotated text overlay on every page that scales with zoom, survives virtualization and rotation, and is included when printing ([details](#watermark)).
+- **Highlights and comments (PDF)** — select text, pick *Highlight* or *Comment*, or drop a note anywhere on a page. The annotations are plain JSON you store yourself, survive zoom, rotation and virtualization, are included when printing, and are never executed as HTML ([details](#annotations-highlights-and-comments)).
 - **Find with options** — the find bar has match-case and whole-word toggles (also available from code).
 - **Document outline** — a table-of-contents sidebar from PDF bookmarks (nested, with named destinations and links), Word and Markdown headings, EPUB tables of contents, and PowerPoint slide titles ([details](#outline-sidebar)).
 - **Real images in PowerPoint** — EMF/WMF metafiles are rasterized to PNG, layout-inherited picture placeholders are positioned correctly (cases most viewers drop), and slide media is served as object URLs (no base64 inflation on the heap). Decks with broken `[Content_Types]`/relationship structures are repaired before rendering instead of silently showing 0 slides.
@@ -376,6 +378,9 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `onSelectionChange` | `(selection: DocumentSelection \| null) => void` | — | Fired (debounced ~100 ms) when the user's text selection inside the document changes; `null` when it collapses or leaves ([details](#text-extraction--selection)). |
 | `onFormChange` | `(values: Record<string, PdfFormValue>) => void` | — | Fired after the reader changes a field of a fillable PDF, with every field's value keyed by name ([details](#pdf-forms)). |
 | `watermark` | `string \| WatermarkOptions` | — | Repeated, rotated text over every page. A visual deterrent only ([details](#watermark)). |
+| `annotate` | `{ enabled?, readOnly?, color?, author? }` | — | Highlights and comments over a PDF; off unless `enabled` ([details](#annotations-highlights-and-comments)). |
+| `annotations` | `Annotation[]` | — | The saved annotations to show; a changed list replaces the viewer's own. |
+| `onAnnotationsChange` | `(list, change) => void` | — | After every change by the user or the API, with the whole list. |
 | `theme` | `'light' \| 'dark' \| 'auto'` | — | Colour theme ([details](#theming-dark-mode--csp)). |
 | `styleNonce` | `string` | — | CSP nonce for injected stylesheets. |
 | `labels` | `Partial<DocViewerLabels>` | English | Translate / override any string ([details](#customizing-the-toolbar--translations)). |
@@ -496,6 +501,7 @@ function Reader({ file }: { file: File }) {
 | `getText(options?)` | Promise of the document's plain text: `{ page?, signal? }`. See [Text extraction & selection](#text-extraction--selection). |
 | `getSelection()` | The current text selection inside the document (`DocumentSelection`), or `null`. |
 | `getFormFields()`, `getFormValues()`, `setFormValues(values)`, `getFilledBytes()` | Fillable [PDF forms](#pdf-forms): list the fields, read and set their values, and get the PDF with the entered values written into it. |
+| `getAnnotations()`, `setAnnotations(list)`, `addAnnotation(a)`, `updateAnnotation(id, patch)`, `removeAnnotation(id)`, `setAnnotationTool('select' \| 'note')` | [Annotations](#annotations-highlights-and-comments) (PDF): read, load, add, change and delete highlights and notes. |
 | `toggleFullscreen()` | Enter / leave fullscreen on the viewer's root element (needs `pagination`). Returns a promise that always resolves: a refused request (for example, no user gesture) is ignored. Call it from a click handler. |
 | `getOutline()`, `goToOutlineItem(item)` | The document's [outline](#outline-sidebar) (an empty array when it has none), and go to one of its entries: its page and position, or its link in a new tab. |
 | `getState()`, `subscribe(listener)` | Read / observe the [viewer state](#createvieweroptions--the-viewer-controller). |
@@ -667,6 +673,123 @@ What a value is: `text` and `multiline` a string, `checkbox` a boolean, `radio` 
 - A page whose form layer cannot be built is shown as a static page (the fields painted as in the file, no inputs) and `onWarning` gets `pdf/forms-layer-failed` once.
 - Annotations the page keeps in their own canvas (notes and stamps with the NoRotate flag) stay visible but, as without forms, are only a picture: no popup, not clickable.
 - Saving goes through pdf.js's `saveDocument()`, which writes the values into the file and regenerates the text fields' appearance; other tools may lay a field out a little differently.
+
+### Annotations (highlights and comments)
+
+Turn on highlights and comments for PDF documents. It is off by default.
+
+```tsx
+<DocViewer
+  source={file}
+  pagination
+  annotate={{ enabled: true, author: 'Ann' }}
+  annotations={saved}                       // the list you stored last time (optional)
+  onAnnotationsChange={(list, change) => save(list)}
+/>
+```
+
+With `annotate.enabled`, selecting text on a PDF page shows a small menu with **Highlight** and **Comment**. *Comment* opens a text box (Enter saves, Shift+Enter adds a line, Escape cancels). A **note** is a comment on one spot: the toolbar's *Add note* button (or `setAnnotationTool('note')`) makes the next click on a page place one. Clicking a highlight or a note marker opens its comment, where you can edit or delete it.
+
+| Option | Default | |
+|---|---|---|
+| `enabled` | `false` | Turns the feature on (PDF only; other formats ignore it). |
+| `readOnly` | `false` | Show the annotations and their comments, but offer no way to create, edit or delete them. Your code can still call the API below. |
+| `color` | `'#4ade80'` | Colour of new highlights: a hex colour (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`). |
+| `author` | none | Stored on every annotation created by the user (or by `addAnnotation` without an `author`). |
+
+#### The data model
+
+An annotation is plain JSON, so you can keep it in your database or in `localStorage`:
+
+```ts
+interface Annotation {
+  id: string                       // unique within the document
+  type: 'highlight' | 'note'
+  page: number                     // 1-based
+  rects: { x: number; y: number; w: number; h: number }[]  // see below
+  color: string                    // '#4ade80'
+  comment?: string                 // plain text
+  quote?: string                   // the highlighted text
+  author?: string                  // plain text
+  createdAt: number                // ms since the epoch
+  updatedAt: number
+}
+```
+
+`rects` are in **PDF points** (1/72 inch) on the **unrotated page** (before the page's own `/Rotate` and before your view rotation: a page the file turns 90 degrees is annotated in its unturned form), measured from its top-left corner with *y growing downward*: one rectangle per highlighted line, and for a note a single zero-size rectangle (`w: 0, h: 0`) that is its anchor point. Because they are points on the page and not screen pixels, a saved annotation lands on the same text at any zoom, after rotating the view, on another screen, and after the page was scrolled out of view and rendered again. Nothing is written into the PDF file: `download()` still gives you the original.
+
+#### Saving and loading
+
+Plain JavaScript (`createViewer`):
+
+```js
+import { createViewer } from 'omni-doc-viewer'
+
+const viewer = createViewer({
+  host: document.getElementById('viewer'),
+  annotate: { enabled: true, author: 'Ann' },
+  annotations: JSON.parse(localStorage.getItem('notes:' + docId) ?? '[]'),
+  onAnnotationsChange: (list, change) => {
+    // change = { type: 'add' | 'update' | 'remove', annotation, previous?, source: 'user' | 'api' }
+    localStorage.setItem('notes:' + docId, JSON.stringify(list))
+  },
+})
+await viewer.load(file)
+
+viewer.getAnnotations()                       // copies of everything
+viewer.setAnnotations(listFromServer)         // replace; returns { loaded, skipped }
+const a = viewer.addAnnotation({ type: 'highlight', page: 1, rects: [{ x: 72, y: 100, w: 200, h: 14 }], comment: 'Check this' })
+viewer.updateAnnotation(a.id, { comment: 'Checked' })
+viewer.removeAnnotation(a.id)
+viewer.setAnnotationTool('note')              // the next click on a page places a note
+```
+
+React: pass the list in `annotations` and feed changes back through `onAnnotationsChange`; the same methods are on the `ref` handle.
+
+```tsx
+function Reader({ file, docId }: { file: File; docId: string }) {
+  const [list, setList] = useState<Annotation[]>(() => load(docId))
+  const ref = useRef<ViewerHandle>(null)
+  return (
+    <DocViewer
+      ref={ref}
+      source={file}
+      pagination
+      annotate={{ enabled: true, author: 'Ann' }}
+      annotations={list}
+      onAnnotationsChange={(next) => {
+        setList(next)
+        save(docId, next)
+      }}
+    />
+  )
+}
+```
+
+- `annotations` is the list for the document. The viewer takes it over **when its content changes** from what it was on the previous render (compared by value, so a new array with the same content, such as `annotations={load(id)}` written inline, does nothing and never undoes what the user did since), and again when `source` changes (a new document starts from the prop; the viewer's list is emptied for a new source). Passing back what `onAnnotationsChange` gave you changes nothing. Changing `annotate` reloads the same source and keeps the user's annotations.
+- `onAnnotationsChange(list, change)` runs after every change by the user or by `addAnnotation` / `updateAnnotation` / `removeAnnotation`, with the **whole** list. It does **not** run for `setAnnotations` or the initial list: that is you loading data.
+- `addAnnotation` fills in `id`, `color`, `author` and the timestamps, and throws a `TypeError` that says what is wrong when the annotation is invalid. `updateAnnotation` returns `null` for an unknown id (`comment: ''` removes the comment), `removeAnnotation` returns `false`.
+- The list belongs to the document: it stays when the same source is reloaded (for instance when you change `annotate`), and is emptied when you load a different one. Before a document has loaded, `getAnnotations()` returns the list it will start with and `addAnnotation()` returns `null`.
+- **Everything that comes in is validated**: types, finite numbers within a sane range, hex colours only, `id` up to 128 characters, `comment` up to 5 000, `quote` up to 2 000, `author` up to 200, up to 500 rectangles per annotation and 5 000 annotations per document, a `page` that exists. The whole document is bounded too: 20 000 rectangles in total (every one is a DOM element). `setAnnotations`, the `annotations` option and the `annotations` prop skip invalid, duplicate and over-limit entries, or a value that is not an array, instead of failing: `setAnnotations` returns `{ loaded, skipped }` and `onWarning` gets one `annotations/invalid` warning that says why (the option and the prop warn the same way, and a prop that is not an array is treated as empty). Entries for a page beyond the last one are skipped with that warning, once per load. Unknown fields are dropped. An unusable `annotate.color` or `annotate.author` is ignored with an `annotations/option` warning. When the user's action would pass a limit (too many annotations or highlighted lines), nothing is added and `onWarning` gets `annotations/limit`; a selection over several pages is added entirely or not at all.
+- Comment text, author names and quotes are only ever shown with `textContent`, never parsed as HTML, so `<img src=x onerror=…>` in a comment is displayed as those characters.
+- The helpers `parseAnnotation`, `parseAnnotationList` and the coordinate functions (`rectToDisplay`, `rectFromDisplay`, `pageRectToCss`, `cssRectToPage`) are exported from `omni-doc-viewer` for your own tooling.
+
+#### Keyboard
+
+Highlights and notes are buttons: **Tab** reaches them (a highlight's button is invisible until focused unless it has a comment), **Enter** or **Space** opens the comment, **Escape** closes it and puts focus back in the page. With text selected, **Alt+Shift+H** highlights it and **Alt+Shift+C** opens the comment box, so the menu is not mouse-only; they act only while focus is in the viewer (or on the page body with the selection inside the viewer), never while it is in another control of your application. In note mode **Escape** leaves the mode, and it closes the selection menu; the viewer takes the key only when it has one of those to dismiss. The comment box keeps Tab inside it while it is open and has a visible label. A comment you have started typing is not lost by scrolling, resizing (a phone's keyboard) or clicking elsewhere: the box stays (pinned to the edge of the screen if its highlight scrolls away) until you save, press Escape or choose Cancel.
+
+The menu and the comment box are shown above everything else, also in **fullscreen** (they move into the fullscreen element and back), and they use the viewer's colours: the theme and every `--odv-*` custom property set on the viewer or above it.
+
+#### Printing, search and thumbnails
+
+- **Printing:** highlights are not in the PDF file, so a document with highlights is printed like a watermarked one: every page is rendered to an image at about 150 dpi (one page at a time) with the highlights painted in, instead of printing the original file. That is slower than the direct print and the printed text is no longer selectable. Notes and comment markers are not printed. If a page cannot be rendered and there is no watermark, `onWarning` gets `print/annotations-skipped` and the original file is printed without the highlights. With a [watermark](#watermark) a failure follows the watermark's rule instead: `print/watermark-failed` and **nothing is printed** (never an unmarked copy).
+- **Search:** highlights are drawn with a *multiply* blend above the text layer and the default colour is green, so a yellow/orange search match underneath stays visible through them.
+- **Thumbnails** do not show annotations.
+
+#### Limits
+
+PDF only in this version (the option is ignored for other formats). The annotations live in memory and in your own storage, not in the PDF; there is no freehand drawing, underline or strike-through, and no replies or threads. A highlight follows the text layer, so a scanned PDF without text cannot be highlighted by selection (use `addAnnotation` with your own rectangles). Changing `annotate` in React reloads the document (the annotations stay).
+
 
 ### Thumbnails sidebar
 
@@ -905,6 +1028,7 @@ function renderDocument(options: RenderOptions): Promise<RenderResult>
 | `renderers` | `Record<string, loader \| registration>` | Custom / overriding renderers. |
 | `fallback` | `AnyDocType \| loader` | Render undetectable input with this type/loader. |
 | `messages` | `Partial<RenderMessages>` | Translations of the text renderers put on the page ([details](#customizing-the-toolbar--translations)). |
+| `annotate`, `annotations`, `onAnnotationsChange` | see [Annotations](#annotations-highlights-and-comments) | PDF highlights and comments; the handle then has `getAnnotations()`, `setAnnotations()`, `addAnnotation()`, `updateAnnotation()`, `removeAnnotation()` and `setAnnotationTool()`. |
 
 ```ts
 const view = await renderDocument({
@@ -1587,6 +1711,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
 - **TIFF files are bounds-checked before decoding.** The image directory is read by the library itself with every count, offset and dimension validated (utif2's own parser is only given validated pixel data), so a hostile file can't ask for billions of values or a gigapixel canvas; the total tag data read, the number of directories visited and overlapping directories/value ranges are capped across the whole file, not per tag.
 - **Markdown and HTML are sanitized.** Untrusted Markdown can contain raw HTML; the generated HTML is run through **DOMPurify** before it touches the DOM, stripping `<script>`, inline event handlers (`onerror`, …), `javascript:`/`vbscript:` URLs and `<iframe>`s. Syntax highlighting never uses `innerHTML`: highlighted code is rebuilt from `createElement`/text nodes and only used when its text equals the source. HTML files are sanitized the same way **and** displayed inside an `<iframe sandbox>` with every permission off, so nothing in them can run, navigate, or reach your page.
 - **PDF form values are data, not markup.** A field's value (from the file, typed by the reader or set with `setFormValues()`) reaches the page only through `value`, `textContent` and attributes, never `innerHTML`, and PDF JavaScript is never run (the pdf.js scripting sandbox is not created), so a value such as `<img src=x onerror=...>` is shown as text. Checked in `test/browser/pdf.forms.test.ts`.
+- **Annotation text is text.** The comment, author and quote of an annotation are only ever written with `textContent` (and the author, quote and comment in accessible names with `setAttribute`), never parsed as HTML; a list loaded with `setAnnotations()` or `annotations` is validated (types, finite numbers in range, hex colours only, bounded lengths and counts) and only the known fields are copied.
 - **No `eval`, no remote code.** Rendering engines parse bytes; they don't execute document scripts.
 - **Undecodable/missing images fail closed** — e.g. a PPTX metafile that can't be rasterized is hidden rather than rendered as a broken element.
 - **Runtime dependencies are kept advisory-free.** CI fails on any High/Critical advisory in the production dependency tree (`pnpm audit --prod`). Spreadsheets use SheetJS CE 0.20.x via `@e965/xlsx` (an unmodified republish of the official release, which is no longer pushed to npm) — it contains the prototype-pollution and ReDoS fixes that the npm `xlsx@0.18.5` package lacks.
@@ -1600,6 +1725,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
 - Toolbar controls have `aria-label`s and are keyboard-operable; the viewport is focusable and responds to arrow/Page/Home/End keys and the [shortcuts](#page-navigation-pagination).
 - PDF form fields are native inputs: each has an accessible name (the field's tooltip or name), a required field is marked `aria-required`, a visible focus ring follows the theme, and <kbd>Tab</kbd> walks the fields in page order ([details](#pdf-forms)).
 - The error state uses `role="alert"`.
+- **Annotations:** highlights and notes are real buttons with accessible names, reachable with Tab; the selection menu has keyboard equivalents (Alt+Shift+H / Alt+Shift+C); the comment box is a labelled dialog that keeps Tab inside it, saves with Enter, closes with Escape and returns focus to the page ([details](#annotations-highlights-and-comments)).
 
 ---
 

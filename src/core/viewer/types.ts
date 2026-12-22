@@ -16,6 +16,15 @@ import type {
   WatermarkOptions,
 } from '../types'
 import type { RenderMessages } from '../messages'
+import type {
+  Annotation,
+  AnnotateOptions,
+  AnnotationChange,
+  AnnotationLoadResult,
+  AnnotationPatch,
+  AnnotationTool,
+  NewAnnotation,
+} from '../annotate/types'
 
 /** One highlighted box of a selection, as fractions (0..1) of its page box. */
 export interface SelectionRect {
@@ -64,6 +73,8 @@ export interface ViewerCapabilities {
   rescale: boolean
   /** The document is a PDF with fillable form fields (and `pdf.forms` is not `false`). */
   forms: boolean
+  /** Annotations (highlights and notes) are on for this document. */
+  annotate: boolean
 }
 
 export interface ViewerSearchState {
@@ -95,6 +106,8 @@ export interface ViewerState {
   zoom: number
   rotation: Rotation
   viewMode: ViewMode
+  /** The pointer tool for annotations: `'note'` makes the next click on a page place a note. */
+  annotationTool: AnnotationTool
   progress?: LoadProgress
   search: ViewerSearchState
   capabilities: ViewerCapabilities
@@ -109,6 +122,10 @@ export interface LoadOverrides extends RenderTuning {
   fallback?: AnyDocType | RendererLoader
   /** Merged over `ViewerOptions.messages` for this load. */
   messages?: Partial<RenderMessages>
+  /** Replaces `ViewerOptions.annotate` for this load. */
+  annotate?: AnnotateOptions
+  /** The annotations for this load: replaces the list the viewer kept (see `ViewerOptions.annotations`). */
+  annotations?: readonly Annotation[]
 }
 
 export interface ViewerOptions extends RenderTuning {
@@ -181,6 +198,12 @@ export interface ViewerOptions extends RenderTuning {
    * defaults. Applied when a document loads.
    */
   messages?: Partial<RenderMessages>
+  /** Highlights and comments (PDF): `{ enabled: true }` turns them on. See `RenderOptions.annotate`. */
+  annotate?: AnnotateOptions
+  /** Saved annotations to show. They stay with the viewer while the same source is reloaded; a new source starts empty. */
+  annotations?: readonly Annotation[]
+  /** After every user or API change to the list (not after `setAnnotations`). */
+  onAnnotationsChange?: (list: Annotation[], change: AnnotationChange) => void
 }
 
 export interface ViewerController {
@@ -264,6 +287,19 @@ export interface ViewerController {
   getSelection(): DocumentSelection | null
   /** Change or remove (`undefined`) the watermark without reloading the document. */
   setWatermark(watermark: string | WatermarkOptions | undefined): void
+
+  /** The annotations (copies). Before a document has loaded: the list it will start with. */
+  getAnnotations(): Annotation[]
+  /** Replace the list (invalid entries are skipped and counted; no `onAnnotationsChange`). */
+  setAnnotations(list: readonly Annotation[]): AnnotationLoadResult
+  /** Add one (needs a loaded, annotatable document); `null` when there is none. Throws a `TypeError` if it is invalid. */
+  addAnnotation(annotation: NewAnnotation): Annotation | null
+  /** Change one; `null` when the id is unknown or nothing is loaded. */
+  updateAnnotation(id: string, patch: AnnotationPatch): Annotation | null
+  /** Remove one; `false` when the id is unknown or nothing is loaded. */
+  removeAnnotation(id: string): boolean
+  /** `'note'`: the next click on a page places a note, then the tool returns to `'select'`. */
+  setAnnotationTool(tool: AnnotationTool): void
 
   /**
    * Handle ←/→, PageUp/PageDown, Home/End (without Ctrl/Cmd/Alt) and

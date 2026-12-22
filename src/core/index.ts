@@ -41,6 +41,29 @@ export { docTypeFromMime } from './mime'
 export { ensureStyles, setStyleNonce, getInjectedCss } from './styles'
 export { applyTheme, THEME_CSS, type Theme } from './theme'
 export { setPdfWorkerSrc } from './renderers/pdf/worker'
+export {
+  parseAnnotation,
+  parseAnnotationList,
+  rectToDisplay,
+  rectFromDisplay,
+  pageRectToCss,
+  cssRectToPage,
+  cssPointToPage,
+  ANNOTATION_LIMITS,
+  DEFAULT_ANNOTATION_COLOR,
+  type PageSize,
+} from './annotate/model'
+export type {
+  Annotation,
+  AnnotationType,
+  AnnotationRect,
+  AnnotationPatch,
+  AnnotationChange,
+  AnnotationTool,
+  AnnotationLoadResult,
+  AnnotateOptions,
+  NewAnnotation,
+} from './annotate/types'
 export { inspectPptx, type PptxInspection, type PptxProblem } from './renderers/pptx/inspect'
 
 export {

@@ -24,6 +24,8 @@ export interface DocViewerLabels extends RenderMessages {
   search: string
   download: string
   print: string
+  /** Toolbar button: place a note (a comment on one spot) with the next click. */
+  addNote: string
   singlePage: string
   continuous: string
   switchToContinuous: string
@@ -65,6 +67,7 @@ export const DEFAULT_LABELS: DocViewerLabels = {
   search: 'Search',
   download: 'Download',
   print: 'Print',
+  addNote: 'Add note',
   singlePage: 'Single page',
   continuous: 'Continuous',
   switchToContinuous: 'Switch to continuous scrolling',

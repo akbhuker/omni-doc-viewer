@@ -1,4 +1,13 @@
 import type { RenderMessages } from './messages'
+import type {
+  Annotation,
+  AnnotateOptions,
+  AnnotationChange,
+  AnnotationLoadResult,
+  AnnotationPatch,
+  AnnotationTool,
+  NewAnnotation,
+} from './annotate/types'
 
 /**
  * The document formats this package can render fully client-side.
@@ -414,6 +423,20 @@ export interface RenderOptions extends RenderTuning {
    * names, in-page fallbacks). Missing keys keep the English defaults.
    */
   messages?: Partial<RenderMessages>
+  /**
+   * Highlights and comments over the document (PDF only for now). Off unless `annotate.enabled` is `true`.
+   * See {@link Annotation} for what is stored and `RenderResult.getAnnotations` to read it back.
+   */
+  annotate?: AnnotateOptions
+  /** Annotations to start with (saved ones). Invalid entries are skipped and reported through `onWarning`. */
+  annotations?: readonly Annotation[]
+  /**
+   * Called after every change made by the user or by `addAnnotation` / `updateAnnotation` / `removeAnnotation`
+   * (not after `setAnnotations`, which is you loading a list). `list` is the whole list after the change.
+   */
+  onAnnotationsChange?: (list: Annotation[], change: AnnotationChange) => void
+  /** Called when the pointer tool changes (a note was placed, Escape pressed): `'select'` or `'note'`. */
+  onAnnotationToolChange?: (tool: AnnotationTool) => void
   /** Called if rendering fails. The returned promise also rejects. */
   onError?: (error: Error) => void
   /**
@@ -494,6 +517,21 @@ export interface RenderResult {
     page: number,
     options: { dpi: number; signal?: AbortSignal },
   ): Promise<{ blob: Blob; width: number; height: number }>
+  /**
+   * The annotations (highlights and notes). Present when the renderer supports them and `annotate.enabled`
+   * is set. Everything returned is a copy; edit through the methods below.
+   */
+  getAnnotations?(): Annotation[]
+  /** Replace the list. Invalid entries are skipped and counted (and reported as an `annotations/invalid` warning). */
+  setAnnotations?(list: readonly Annotation[]): AnnotationLoadResult
+  /** Add one; fills in `id`, `color`, `author` and the timestamps. Throws a `TypeError` for an invalid annotation. */
+  addAnnotation?(annotation: NewAnnotation): Annotation
+  /** Change one; resolves `null` when there is no annotation with that id. */
+  updateAnnotation?(id: string, patch: AnnotationPatch): Annotation | null
+  /** Remove one; resolves `false` when there is no annotation with that id. */
+  removeAnnotation?(id: string): boolean
+  /** `'note'`: the next click on a page places a note. */
+  setAnnotationTool?(tool: AnnotationTool): void
   /** In-document text search (see {@link SearchProvider}). */
   search?: SearchProvider
   /** Page thumbnails (see {@link ThumbnailProvider}). */

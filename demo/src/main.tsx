@@ -278,6 +278,7 @@ function App() {
                 outline={thumbs}
                 theme={dark ? 'dark' : 'light'}
                 watermark={watermarked ? 'CONFIDENTIAL' : undefined}
+                annotate={{ enabled: true, author: 'Demo' }}
                 onLoad={setMeta}
                 onWarning={(w) => setWarnings((ws) => [...ws, w])}
                 loading={(p) => (
