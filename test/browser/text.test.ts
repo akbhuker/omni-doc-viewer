@@ -49,7 +49,7 @@ describe('text view: large files', () => {
     old.remove()
     console.log(`PERF text ${src.length} chars, 200k lines: ${ms.toFixed(0)} ms (one <pre>: ${baseline.toFixed(0)} ms)`)
     expect(ms).toBeLessThan(baseline * 0.6)
-    expect(ms).toBeLessThan(10_000) // only catches a pathological regression
+    expect(ms).toBeLessThan(60_000) // a safety net only: the comparison above is what a busy machine cannot fool
     const pre = host.querySelectorAll('pre')
     expect(pre.length).toBeGreaterThan(50)
     // Estimated total height is close to the real one for unwrapped lines (20.8px each).

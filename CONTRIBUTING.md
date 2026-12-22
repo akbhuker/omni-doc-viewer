@@ -285,6 +285,38 @@ top of `vitest.config.ts` (a file can only be in one project: the `browser` proj
 that list). Tests that only use generous guards ("under 10 s, catches a hang") or compare two
 measurements taken in the same run do not need it.
 
+#### Writing timing tests that survive a busy machine
+
+A test that passes on your idle laptop and fails on a busy one (a CI runner, or your own machine
+while a build runs) is measuring the machine, not the library. Three habits keep timing tests honest:
+
+- **Compare with a control from the same test, not with a fixed number of milliseconds.** Time the
+  same work on less data (or the unoptimised path) first, then assert on the ratio. A busy machine
+  slows both numbers, so the ratio holds. Examples: `test/browser/code.test.ts` (`limit()`: the cap
+  is the larger of a generous floor and a multiple of the control), `test/browser/text.test.ts` (the
+  chunked view against one big `<pre>`), `test/browser/xlsx-worker.test.ts` (the worker against
+  reading the file on the page). Keep a fixed number only as a generous safety net for a quiet machine.
+- **Wait for a condition, never for a fixed sleep.** `await sleep(600)` "until the re-raster is done"
+  works until the machine is slow enough that it is not done yet. Poll for the thing you need (a new
+  canvas width, a fresh text layer) with the file's `until(...)` helper. Its timeout is a safety net
+  and costs nothing when the condition comes true quickly.
+- **Keep per-test state local.** A test that times out keeps running in the background and then
+  touches the shared `viewer` / `result` / `stage` variables of the *next* test, which then fails
+  with a confusing error (a 1600 px misalignment, "BodyStreamBuffer was aborted"). The browser
+  projects use a generous `testTimeout` (see `vitest.config.ts`) so this does not start, and helpers
+  that run inside a test should use their own local variables.
+
+To check a test on a busy machine, keep the CPU cores busy while it runs:
+
+```bash
+# half of this machine's cores busy (use your core count / 2), running one file in one engine
+node scripts/cpu-load.mjs 6 -- pnpm exec vitest run --project browser --browser.name=webkit test/browser/code.test.ts
+```
+
+`scripts/cpu-load.mjs <threads> -- <command>` starts that many busy loops, runs the command, stops
+the loops and returns the command's exit code. A test that fails under load but passes quietly
+needs one of the habits above. Do not leave the load running while you do other work.
+
 #### When a browser test fails in only one engine
 
 That usually means a real difference between browsers, which is exactly what the

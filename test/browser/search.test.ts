@@ -24,7 +24,7 @@ afterEach(() => {
   result = undefined
   container?.remove()
 })
-async function until(cond: () => boolean, timeout = 15_000): Promise<void> {
+async function until(cond: () => boolean, timeout = 60_000): Promise<void> {
   const start = performance.now()
   while (!cond()) {
     if (performance.now() - start > timeout) throw new Error('timeout')

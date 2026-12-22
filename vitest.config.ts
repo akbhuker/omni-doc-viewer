@@ -16,6 +16,14 @@ const PERF_FILES = [
   'test/browser/archive-guard.test.ts', // zip bombs must be refused in under 1.5 s (failed at 11 s next to heavy files in WebKit)
 ]
 
+/**
+ * Time limits for the browser projects. They are safety nets for a hung test, not measurements: a busy laptop or a
+ * small CI runner makes the heavy fixtures (300 pages, 100 000 rows, a 10 MB log) several times slower, and a test that
+ * times out keeps running in the background and breaks the tests after it. Tests that measure time compare with a control
+ * measured in the same test instead (see CONTRIBUTING, "Timing tests").
+ */
+const TEST_TIMEOUT = 120_000
+
 /** Everything the two browser projects share: the engines, the provider and the custom commands. */
 const browserSettings = () => ({
   enabled: true,
@@ -23,6 +31,9 @@ const browserSettings = () => ({
   // Failure screenshots are named after the test; keep them off so
   // long names (data: URLs) can't break the run.
   screenshotFailures: false,
+  // How long to wait for the browser page to connect to the runner (the default is 60 s): a busy machine starting
+  // three browsers can take longer, and the run then fails with "Failed to connect to the browser session".
+  connectTimeout: 180_000,
   provider: playwright(),
   commands: {
     // Playwright's Page API works in all three engines (the raw DevTools `cdp()` is Chromium-only).
@@ -93,7 +104,8 @@ export default defineConfig({
           name: 'browser',
           include: ['test/browser/**/*.test.ts'],
           exclude: PERF_FILES,
-          testTimeout: 30_000,
+          testTimeout: TEST_TIMEOUT,
+          hookTimeout: TEST_TIMEOUT,
           browser: browserSettings(),
         },
       },
@@ -102,7 +114,8 @@ export default defineConfig({
         test: {
           name: 'browser-perf',
           include: PERF_FILES,
-          testTimeout: 30_000,
+          testTimeout: TEST_TIMEOUT,
+          hookTimeout: TEST_TIMEOUT,
           fileParallelism: false,
           browser: browserSettings(),
         },
