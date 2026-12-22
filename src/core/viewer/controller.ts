@@ -2,7 +2,7 @@ import { renderDocument } from '../render'
 import { resolveMessages } from '../messages'
 import { type DocSource, type OutlineItem, type RenderResult, type SearchOptions } from '../types'
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from './constants'
-import { downloadDocument } from './download'
+import { canLinkToSource, downloadDocument } from './download'
 import { printDocument } from './print'
 import { readSelection, trackSelection, type SelectionContext } from './selection'
 import { createStore } from './store'
@@ -717,9 +717,9 @@ export function createViewer(options: ViewerOptions): ViewerController {
     goToOutlineItem,
 
     print() {
-      const run = (): void =>
+      const run = (bytes: Uint8Array | undefined = result?.bytes): void =>
         printDocument({
-          bytes: result?.bytes,
+          bytes,
           source: lastSource,
           filename: result?.filename,
           type: state().type,
@@ -742,15 +742,46 @@ export function createViewer(options: ViewerOptions): ViewerController {
           },
           () => undefined,
         )
+      } else if (printing && !printing.bytes && printing.getBytes && state().type === 'pdf' && !watermark.resolved()) {
+        // A PDF read in pieces: the print frame needs the whole file as a same-origin Blob, so fetch what is missing.
+        void printing.getBytes().then(
+          (bytes) => {
+            if (result === printing) run(bytes)
+          },
+          (err: unknown) =>
+            options.onWarning?.({
+              code: 'print/fetch-failed',
+              format: 'pdf',
+              message: `The PDF could not be fetched in full, so it was not printed: ${err instanceof Error ? err.message : String(err)}`,
+            }),
+        )
       } else run()
     },
     download(filename) {
-      downloadDocument({
+      const input = {
         bytes: result?.bytes,
         source: lastSource,
         filename: filename ?? result?.filename,
         type: state().type,
-      })
+      }
+      const held = result
+      if (held && !held.bytes && held.getBytes && !canLinkToSource(lastSource, lastOverrides?.fetchOptions ?? options.fetchOptions)) {
+        // A document read in pieces, behind a cross-origin or authenticated URL: a link would not work, so fetch the
+        // rest and offer it as a Blob.
+        void held.getBytes().then(
+          (bytes) => {
+            if (result === held) downloadDocument({ ...input, bytes })
+          },
+          (err: unknown) =>
+            options.onWarning?.({
+              code: 'download/fetch-failed',
+              format: held.type,
+              message: `The document could not be fetched in full, so it was not downloaded: ${err instanceof Error ? err.message : String(err)}`,
+            }),
+        )
+        return
+      }
+      downloadDocument(input)
     },
 
     getText,

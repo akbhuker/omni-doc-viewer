@@ -33,6 +33,7 @@ export {
   type RendererLoader,
   type RendererRegistration,
   type PdfTuning,
+  type PdfRangeLoading,
   type PdfPasswordProvider,
   type RenderWarning,
   type RenderMeta,
