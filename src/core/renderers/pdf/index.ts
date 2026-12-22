@@ -2,6 +2,8 @@ import { RenderError, type PdfFormValue, type PdfPasswordReason, type Renderer }
 import { resolveMessages } from '../../messages'
 import { confine } from '../../contain'
 import { resolveRangeLoading } from '../../range'
+import { paintHighlights } from '../../annotate/canvas'
+import { createAnnotationManager } from '../../annotate/manager'
 import { joinPages, pdfItemsText } from '../../text-extract'
 import { injectPdfLayerStyles } from './css'
 import { createFormSession, nameFormInputs, type FormSession } from './form-session'
@@ -15,6 +17,15 @@ import { assetUrlsFrom, configureWorker, workerBaseOf, cdnBaseFor } from './work
 export { setPdfWorkerSrc } from './worker'
 
 type Rotation = 0 | 90 | 180 | 270
+
+/**
+ * The clockwise turn from the page annotations are stored on (pdf.js's frame at `rotation: 0`, which ignores the
+ * page's own `/Rotate`) to the page as drawn: the page's own `/Rotate` plus the user's rotation, the same turn
+ * as `effectiveRotation`. The one place annotations get their rotation from: the on-screen layers and the
+ * printed page images both go through it.
+ */
+const annotationTurn = (ownRotate: number, userRotation: number): Rotation =>
+  ((((Math.round(((Number(ownRotate) || 0) + userRotation) / 90) * 90) % 360) + 360) % 360) as Rotation
 
 /** Marker for "the password callback gave up" so we can map it precisely. */
 class PasswordCancelled extends Error {
@@ -212,6 +223,8 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
     /** Page size in PDF points in the page's own orientation (its `/Rotate` applied), before the user's rotation. */
     pointWidth: number
     pointHeight: number
+    /** The page's own `/Rotate` (already part of `pointWidth` / `pointHeight`). */
+    ownRotate: number
     userUnit: number
     sized: boolean
     rendered: boolean
@@ -253,12 +266,13 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
    * The rotation a page is drawn at: its own `/Rotate` plus the user's. pdf.js treats an explicit
    * `rotation` as a replacement for the page's own, so the two are added here.
    */
-  const effectiveRotation = (page: any): number => ((Number(page.rotate) || 0) + rotation + 360) % 360
+  const effectiveRotation = (page: any): number => annotationTurn(page.rotate, rotation)
 
   function setPointSize(st: PageState, page: any): void {
     const vp = page.getViewport({ scale: 1 })
     st.pointWidth = vp.width
     st.pointHeight = vp.height
+    st.ownRotate = Number(page.rotate) || 0
     st.userUnit = Number(page.userUnit) || 1
     st.sized = true
   }
@@ -266,12 +280,13 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
   // Pass 1 — read ONE page to size every box immediately (first paint after a
   // single worker round-trip); real sizes for the rest arrive in the background.
   const firstPage = await pdf.getPage(1)
-  const first = { w: 0, h: 0, unit: 1 }
+  const first = { w: 0, h: 0, unit: 1, rotate: 0 }
   {
     const vp = firstPage.getViewport({ scale: 1 })
     first.w = vp.width
     first.h = vp.height
     first.unit = Number(firstPage.userUnit) || 1
+    first.rotate = Number(firstPage.rotate) || 0
   }
   firstPage.cleanup()
 
@@ -294,6 +309,7 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
       el: pageEl,
       pointWidth: first.w,
       pointHeight: first.h,
+      ownRotate: first.rotate,
       userUnit: first.unit,
       sized: pageNum === 1,
       rendered: false,
@@ -305,6 +321,28 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
     pages.push(pageEl)
     states.push(st)
   }
+
+  // Highlights and notes (opt-in): a layer per rendered page, built by `createLayer` below. Kept in `annotate/`.
+  const annot = options.annotate?.enabled
+    ? createAnnotationManager({
+        host: container,
+        pages: () => pages,
+        pageCount: pdf.numPages,
+        // Annotations are stored on the page before its own /Rotate: undo it on the size and add it to the turn.
+        pageSize: (n) => {
+          const st = states[n - 1]
+          if (!st) return undefined
+          return st.ownRotate % 180 ? { width: st.pointHeight, height: st.pointWidth } : { width: st.pointWidth, height: st.pointHeight }
+        },
+        rotation: (n) => annotationTurn(states[n - 1]?.ownRotate ?? first.rotate, rotation),
+        options: options.annotate,
+        messages,
+        initial: options.annotations,
+        onChange: options.onAnnotationsChange,
+        onWarning: warn,
+        onToolChange: options.onAnnotationToolChange,
+      })
+    : undefined
 
   // Pass 2 (background) — correct sizes for pages that differ from page 1.
   async function sizePages(): Promise<void> {
@@ -419,6 +457,10 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
         if (stale()) return
       }
 
+      // Above the text layer, below the link layer; rebuilt with the page every time it is rendered again.
+      const annotLayer = annot?.createLayer(i + 1)
+      if (annotLayer) frame.appendChild(annotLayer)
+
       if ((wantLinks || formsOn) && typeof pdfjs.AnnotationLayer === 'function') {
         let all: any[] = []
         try {
@@ -518,6 +560,7 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
       // Swap: the reserved box (or the previous raster) is replaced atomically.
       st.el.style.aspectRatio = ''
       st.el.replaceChildren(frame)
+      if (annotLayer) annot!.commitLayer(i + 1, annotLayer) // from here on it is kept up to date (and brought up to date now)
       st.resize?.disconnect()
       syncScaleFactor(st)
       if (typeof ResizeObserver === 'function') {
@@ -548,6 +591,7 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
     st.resize?.disconnect()
     st.resize = undefined
     st.textLayer = undefined
+    annot?.disposeLayer(i + 1)
     st.el.replaceChildren()
     st.rendered = false
     const w = boxPointWidth(st) * scale
@@ -687,6 +731,14 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
       getFilledBytes: () => forms!.save(),
       hasFormChanges: () => forms!.changed(),
     }),
+    ...(annot && {
+      getAnnotations: annot.getAnnotations,
+      setAnnotations: annot.setAnnotations,
+      addAnnotation: annot.addAnnotation,
+      updateAnnotation: annot.updateAnnotation,
+      removeAnnotation: annot.removeAnnotation,
+      setAnnotationTool: annot.setTool,
+    }),
     /** Text straight from pdf.js, so unrendered (virtualized) pages work too. */
     async getText(page, signal) {
       const read = async (n: number): Promise<string> => {
@@ -727,6 +779,13 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
           ...(formsOn ? { annotationMode: annotationMode('ENABLE_STORAGE') } : {}),
         }).promise
         if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        if (annot) {
+          // The image is turned like the page on screen (its own /Rotate plus the user's); annotations are stored on
+          // the page as pdf.js lays it out at rotation 0, so paint at that same turn.
+          const base = p.getViewport({ scale: 1, rotation: 0 })
+          const turn = annotationTurn(p.rotate, rotation)
+          paintHighlights(ctx, annot.onPage(pageNumber), { width: base.width, height: base.height }, turn, dpi / 72)
+        }
         const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
         canvas.width = canvas.height = 0 // free the backing store now
         if (!blob) throw new Error('Could not encode the page image.')
@@ -741,6 +800,7 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
       destroyed = true
       rangeTransport?.abort()
       try {
+        annot?.destroy()
         io?.disconnect()
         states.forEach((st) => st.resize?.disconnect())
         renderedListeners.clear()

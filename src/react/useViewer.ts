@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createViewer, initialViewerState } from '../core/viewer/controller'
 import type { DocumentSelection, ViewerController, ViewerState, ViewMode } from '../core/viewer/types'
 import { messagesKey, type RenderMessages } from '../core/messages'
+import { invalidWarning, parseAnnotationsLoose } from '../core/annotate/model'
+import type { Annotation, AnnotateOptions, AnnotationChange } from '../core/annotate/types'
 import type {
   AnyDocType,
   DocSource,
@@ -33,6 +35,9 @@ export interface UseViewerInput extends RenderTuning {
   onSelectionChange?: (selection: DocumentSelection | null) => void
   onFormChange?: (values: Record<string, PdfFormValue>) => void
   watermark?: string | WatermarkOptions
+  annotate?: AnnotateOptions
+  annotations?: readonly Annotation[]
+  onAnnotationsChange?: (list: Annotation[], change: AnnotationChange) => void
   theme?: 'light' | 'dark' | 'auto'
   initialZoom?: number | 'fit-width' | 'auto'
   gestures?: boolean
@@ -58,6 +63,16 @@ export function tuningKey(tuning: RenderTuning): string {
   return JSON.stringify(tuning, (_k, v) => (typeof v === 'function' ? undefined : v))
 }
 
+/** What the `annotations` prop says, as a string, so two arrays with the same content are the same value. */
+function annotationsKey(list: unknown): string | null {
+  if (list === undefined) return null
+  try {
+    return JSON.stringify(list)
+  } catch {
+    return 'unserializable'
+  }
+}
+
 /**
  * Owns a {@link ViewerController} for a component: creates it once the host
  * element exists (re-creating only when the DOM shape changes, i.e.
@@ -76,14 +91,21 @@ export function useViewer(input: UseViewerInput): {
   )
 
   const latest = useLatest(input)
+  /** The source the viewer last loaded, and the content key of the `annotations` prop it was last given. */
+  const appliedSource = useRef<unknown>(undefined)
+  const appliedAnnotations = useRef<string | null>(null)
   const key = tuningKey({ pdf: input.pdf, pptx: input.pptx, docx: input.docx, csv: input.csv, xlsx: input.xlsx, html: input.html, code: input.code, limits: input.limits })
   // Inline label functions get a new identity every render: compare what they SAY, not what they are.
   const msgKey = messagesKey(input.messages)
+  // Annotation options are compared by value too; a change reloads the document (the annotations stay).
+  const annotateKey = JSON.stringify(input.annotate ?? null)
 
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
     let controller = controllerRef.current
+    // A document that was not loaded yet for this source: its annotations come from the prop, never from the last one.
+    const newSource = appliedSource.current !== source
     if (!controller || createdFor.current?.pagination !== pagination) {
       const previous = controller
       controller = createViewer({
@@ -102,27 +124,59 @@ export function useViewer(input: UseViewerInput): {
         onFormChange: (v) => latest.current.onFormChange?.(v),
         watermark: latest.current.watermark,
         messages: latest.current.messages,
+        // A replacement controller carries the list over for the same document (not when `source` changed in the same
+        // render: that list belongs to the old document); the first one gets the `annotations` prop with its first load.
+        annotations: previous && !newSource ? previous.getAnnotations() : undefined,
+        onAnnotationsChange: (list, change) => latest.current.onAnnotationsChange?.(list, change),
       })
       previous?.destroy()
       controllerRef.current = controller
       createdFor.current = { pagination }
       controller.subscribe(setState)
     }
-    const { pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages } = latest.current
+    const { pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate } = latest.current
+    // The `annotations` prop is the list for a document: handed over with the first load of each source (the viewer
+    // clears its own list for a new source), not with a reload for other reasons, which keeps what the user did.
+    appliedSource.current = source
+    if (newSource) appliedAnnotations.current = annotationsKey(latest.current.annotations)
     controller
-      .load(source, { type, pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages })
+      .load(source, {
+        type, pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate,
+        ...(newSource && latest.current.annotations !== undefined ? { annotations: latest.current.annotations } : {}),
+      })
       .catch(() => {
       /* surfaced through state + onError */
     })
     // `key` stands in for pdf/pptx/docx (compared by value); callbacks are read via `latest`.
     // initialZoom/gestures are read when the controller is created.
-  }, [hostRef, stageRef, source, type, key, msgKey, pagination, initialViewMode, theme, initialZoom, gestures, latest])
+  }, [hostRef, stageRef, source, type, key, msgKey, annotateKey, pagination, initialViewMode, theme, initialZoom, gestures, latest])
 
   // A watermark change repaints the overlays in place; it never reloads the document.
   const watermarkKey = JSON.stringify(input.watermark ?? null)
   useEffect(() => {
     controllerRef.current?.setWatermark(latest.current.watermark)
   }, [watermarkKey, latest])
+
+  // The `annotations` prop is applied when its CONTENT changes from what it was the last time (not whenever it
+  // differs from the viewer's own list, which would undo the user's edits on any re-render with an old list), and
+  // only if that is not already what the viewer shows (feeding `onAnnotationsChange` back changes nothing).
+  const annotationsProp = input.annotations
+  useEffect(() => {
+    const controller = controllerRef.current
+    if (!controller || annotationsProp === undefined) return
+    const key = annotationsKey(annotationsProp)
+    if (key === appliedAnnotations.current) return
+    appliedAnnotations.current = key
+    if (!Array.isArray(annotationsProp)) {
+      // Not a list: the same outcome as an invalid entry (nothing shown from it, one warning), never an exception.
+      const w = invalidWarning(1, ['annotations must be an array'])
+      if (w) latest.current.onWarning?.(w)
+      controller.setAnnotations([])
+      return
+    }
+    const wanted = parseAnnotationsLoose(annotationsProp).annotations
+    if (JSON.stringify(wanted) !== JSON.stringify(controller.getAnnotations())) controller.setAnnotations(annotationsProp)
+  }, [annotationsProp, controllerRef, latest])
 
   useEffect(
     () => () => {

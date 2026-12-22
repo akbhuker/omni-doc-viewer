@@ -20,6 +20,7 @@ export type ToolbarItem =
   | 'print'
   | 'viewMode'
   | 'fullscreen'
+  | 'annotate'
 
 export interface ToolbarProps {
   current: number
@@ -53,6 +54,9 @@ export interface ToolbarProps {
   /** Present when the outline sidebar is enabled and the document has an outline; toggles it. */
   onOutline?: () => void
   outlineOpen?: boolean
+  /** Present when annotations can be added; toggles the "place a note" tool. */
+  onAddNote?: () => void
+  addNoteActive?: boolean
   labels?: Partial<DocViewerLabels>
   items?: Partial<Record<ToolbarItem, boolean>>
   /** Extra controls rendered in the actions group. */
@@ -85,6 +89,8 @@ export function Toolbar({
   thumbnailsOpen = false,
   onOutline,
   outlineOpen = false,
+  onAddNote,
+  addNoteActive = false,
   labels,
   items,
   extra,
@@ -261,6 +267,19 @@ export function Toolbar({
             title={`${t.search} (Ctrl+F)`}
           >
             <Icon d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.35-4.35" />
+          </button>
+        )}
+        {show('annotate') && onAddNote && (
+          <button
+            type="button"
+            className={`odv-pg-btn${addNoteActive ? ' is-active' : ''}`}
+            onClick={onAddNote}
+            disabled={disabled}
+            aria-label={t.addNote}
+            aria-pressed={addNoteActive}
+            title={t.addNote}
+          >
+            <Icon d="M4 4h16v12H9l-5 4zM12 8v4M10 10h4" />
           </button>
         )}
         {show('download') && (

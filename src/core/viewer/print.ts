@@ -29,9 +29,14 @@ export interface PrintInput extends DocumentBlobInput {
    * Watermark to print. Other formats print their DOM, which already carries
    * the overlays; a PDF is normally printed from the original file (which has
    * no watermark), so with this set it is printed as page images instead, see
-   * {@link printWatermarkedPdf}.
+   * {@link printPdfPages}.
    */
   watermark?: ResolvedWatermark | null
+  /**
+   * PDF only: the document has highlights. They are drawn by the viewer over the pages, not written into the file,
+   * so (like a watermark) they are printed by rendering the pages to images with them painted in.
+   */
+  annotated?: boolean
   /** PDF only: rasterizes a page (`RenderResult.renderPageImage`); needed to print a watermark. */
   renderPageImage?: RenderResult['renderPageImage']
   /** PDF only: number of pages to print as images. */
@@ -52,38 +57,48 @@ export interface PrintInput extends DocumentBlobInput {
  */
 export function printDocument(input: PrintInput): void {
   if (input.type === 'pdf') {
-    if (input.watermark) {
+    if (input.watermark || input.annotated) {
       if (input.renderPageImage && input.pageCount) {
-        void printWatermarkedPdf(input)
+        void printPdfPages(input)
         return
       }
-      // A custom PDF renderer without page images: the original (unwatermarked) file is all we can print.
-      input.onWarning?.({
-        code: 'print/watermark-skipped',
-        message: 'This PDF renderer cannot rasterize pages, so the watermark is not applied to the printout.',
-      })
-    }
-    const { url, release } = resolveDocumentUrl(input)
-    const iframe = document.createElement('iframe')
-    iframe.setAttribute('aria-hidden', 'true')
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'
-    iframe.src = url
-    iframe.onload = () => {
-      try {
-        iframe.contentWindow?.focus()
-        iframe.contentWindow?.print()
-      } catch {
-        /* blocked print — nothing else we can do */
+      // A custom PDF renderer without page images: the original file is all we can print.
+      if (input.watermark) {
+        input.onWarning?.({
+          code: 'print/watermark-skipped',
+          message: 'This PDF renderer cannot rasterize pages, so the watermark is not applied to the printout.',
+        })
       }
-      setTimeout(() => {
-        iframe.remove()
-        release()
-      }, 60_000)
     }
-    document.body.appendChild(iframe)
+    printPdfFile(input)
     return
   }
+  printDom(input)
+}
 
+/** The browser prints a PDF straight from the file, in a hidden iframe. Neither watermark nor highlights are in it. */
+function printPdfFile(input: PrintInput): void {
+  const { url, release } = resolveDocumentUrl(input)
+  const iframe = document.createElement('iframe')
+  iframe.setAttribute('aria-hidden', 'true')
+  iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'
+  iframe.src = url
+  iframe.onload = () => {
+    try {
+      iframe.contentWindow?.focus()
+      iframe.contentWindow?.print()
+    } catch {
+      /* blocked print — nothing else we can do */
+    }
+    setTimeout(() => {
+      iframe.remove()
+      release()
+    }, 60_000)
+  }
+  document.body.appendChild(iframe)
+}
+
+function printDom(input: PrintInput): void {
   const { host, pages = [] } = input
   if (!host && input.printHtml == null) return
 
@@ -310,7 +325,7 @@ function printInFrame(input: FrameInput): void {
   setTimeout(start, 700)
 }
 
-/** CSS for the page images of {@link printWatermarkedPdf}: one per printed page, the overlay sized by the image. */
+/** CSS for the page images of {@link printPdfPages}: one per printed page, the overlay sized by the image. */
 const PDF_IMAGE_PAGE_CSS =
   '.odv-print-pdfpage{position:relative;display:block;width:fit-content;max-width:100%;' +
   'break-after:page;page-break-after:always}' +
@@ -318,14 +333,15 @@ const PDF_IMAGE_PAGE_CSS =
   '.odv-print-pdfpage img{display:block;max-width:100%;height:auto}'
 
 /**
- * Print a PDF with its watermark. The browser prints a PDF straight from the
- * file (see {@link printDocument}), which has no watermark, so every page is
- * rendered to a ~150 dpi image (one at a time, to bound memory), the watermark
+ * Print a PDF with its watermark and/or highlights. The browser prints a PDF straight from the
+ * file (see {@link printDocument}), which has neither, so every page is
+ * rendered to a ~150 dpi image (one at a time, to bound memory; the renderer paints the
+ * highlights into it), the watermark
  * overlay is laid over each, and the result is printed from the hidden frame
  * like any other DOM. Slower and larger than the direct print, and the printed
- * text is no longer selectable; used only when a watermark is set.
+ * text is no longer selectable; used only when a watermark is set or the document has highlights.
  */
-async function printWatermarkedPdf(input: PrintInput): Promise<void> {
+async function printPdfPages(input: PrintInput): Promise<void> {
   const { watermark, renderPageImage, pageCount = 0, signal } = input
   const urls: string[] = []
   const release = (): void => urls.forEach((u) => URL.revokeObjectURL(u))
@@ -342,7 +358,7 @@ async function printWatermarkedPdf(input: PrintInput): Promise<void> {
       tallest = Math.max(tallest, height)
       pages.push(
         `<div class="odv-print-pdfpage"><img src="${url}" width="${Math.round(width)}" height="${Math.round(height)}" alt="">` +
-          `${WATERMARK_PRINT_HTML}</div>`,
+          `${watermark ? WATERMARK_PRINT_HTML : ''}</div>`,
       )
     }
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -360,10 +376,17 @@ async function printWatermarkedPdf(input: PrintInput): Promise<void> {
   } catch (err) {
     release()
     if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
+    const why = err instanceof Error ? err.message : String(err)
+    if (!watermark) {
+      // Only highlights were at stake: print the file without them rather than nothing.
+      input.onWarning?.({ code: 'print/annotations-skipped', message: `Could not render the PDF pages to print the highlights: ${why}` })
+      printPdfFile(input)
+      return
+    }
     // Never fall back to the unwatermarked file: that would silently defeat the watermark.
     input.onWarning?.({
       code: 'print/watermark-failed',
-      message: `Could not render the PDF pages for a watermarked print: ${err instanceof Error ? err.message : String(err)}`,
+      message: `Could not render the PDF pages for a watermarked print: ${why}`,
     })
   }
 }

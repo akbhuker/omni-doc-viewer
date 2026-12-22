@@ -68,6 +68,28 @@ export interface RenderMessages {
   outlineLabel: string
   /** Shown for an outline entry without a title. */
   outlineUntitled: string
+
+  /** Accessible name of the small menu that appears over selected text. */
+  annotateMenuLabel: string
+  /** Menu button: highlight the selected text. */
+  annotateHighlight: string
+  /** Menu button: highlight the selected text and write a comment. */
+  annotateComment: string
+  /** Accessible name of the comment dialog. */
+  annotateDialogLabel: string
+  /** Label of the comment text box. */
+  annotateCommentLabel: string
+  annotateSave: string
+  annotateCancel: string
+  annotateEdit: string
+  annotateDelete: string
+  annotateClose: string
+  /** Accessible name of a highlight's button: the highlighted text (when known) and whether it has a comment. */
+  annotateHighlightLabel: (quote: string | undefined, hasComment: boolean) => string
+  /** Accessible name of a note's marker (its comment, when it has one). */
+  annotateNoteLabel: (comment: string | undefined) => string
+  /** Shown in the comment dialog of an annotation without a comment. */
+  annotateNoComment: string
 }
 
 export const DEFAULT_MESSAGES: RenderMessages = {
@@ -105,6 +127,21 @@ export const DEFAULT_MESSAGES: RenderMessages = {
 
   outlineLabel: 'Document outline',
   outlineUntitled: 'Untitled',
+
+  annotateMenuLabel: 'Annotate the selected text',
+  annotateHighlight: 'Highlight',
+  annotateComment: 'Comment',
+  annotateDialogLabel: 'Annotation',
+  annotateCommentLabel: 'Comment',
+  annotateSave: 'Save',
+  annotateCancel: 'Cancel',
+  annotateEdit: 'Edit',
+  annotateDelete: 'Delete',
+  annotateClose: 'Close',
+  annotateHighlightLabel: (quote, hasComment) =>
+    `${hasComment ? 'Highlight with comment' : 'Highlight'}${quote ? `: ${String(quote).slice(0, 80)}` : ''}`,
+  annotateNoteLabel: (comment) => `Note${comment ? `: ${String(comment).slice(0, 80)}` : ''}`,
+  annotateNoComment: 'No comment',
 }
 
 /**

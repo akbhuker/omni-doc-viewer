@@ -34,6 +34,7 @@ import {
   type WatermarkOptions,
 } from '../core/types'
 import { setStyleNonce } from '../core/styles'
+import type { Annotation, AnnotateOptions, AnnotationChange } from '../core/annotate/types'
 import { DEFAULT_LABELS, type DocViewerLabels } from './labels'
 import { Outline } from './Outline'
 import { PasswordPrompt } from './PasswordPrompt'
@@ -133,6 +134,18 @@ export interface DocViewerProps extends RenderTuning {
    */
   onFormChange?: (values: Record<string, PdfFormValue>) => void
   /**
+   * Highlights and comments over a PDF: `{ enabled: true }` turns them on (select text, pick Highlight or
+   * Comment); also `readOnly`, `color` and `author`. Changing it reloads the document, the annotations stay.
+   */
+  annotate?: AnnotateOptions
+  /**
+   * The annotations to show (saved ones). When this changes to a list that differs from the viewer's own, the
+   * viewer takes it over; feeding `onAnnotationsChange` back into this prop is a no-op.
+   */
+  annotations?: readonly Annotation[]
+  /** Called after every change the user (or `addAnnotation` / `updateAnnotation` / `removeAnnotation`) makes, with the whole list. */
+  onAnnotationsChange?: (list: Annotation[], change: AnnotationChange) => void
+  /**
    * Colour theme: `'light'`, `'dark'`, or `'auto'` (follows the OS). Sets
    * `data-odv-theme` on the root; override any `--odv-*` token in CSS.
    */
@@ -205,6 +218,12 @@ export interface ViewerHandle
     | 'getFormValues'
     | 'setFormValues'
     | 'getFilledBytes'
+    | 'getAnnotations'
+    | 'setAnnotations'
+    | 'addAnnotation'
+    | 'updateAnnotation'
+    | 'removeAnnotation'
+    | 'setAnnotationTool'
     | 'getState'
     | 'subscribe'
   > {
@@ -253,6 +272,9 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     onSelectionChange,
     onFormChange,
     watermark,
+    annotate,
+    annotations,
+    onAnnotationsChange,
     theme,
     styleNonce,
     labels,
@@ -314,6 +336,9 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
     onFormChange,
     onProgress,
     watermark,
+    annotate,
+    annotations,
+    onAnnotationsChange,
     pdf: pdfWithPrompt,
     pptx,
     docx,
@@ -363,6 +388,12 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
         getFormValues: () => c()?.getFormValues() ?? Promise.resolve({}),
         setFormValues: (values) => c()?.setFormValues(values) ?? Promise.resolve(),
         getFilledBytes: () => c()?.getFilledBytes() ?? Promise.reject(new Error('No document is loaded.')),
+        getAnnotations: () => c()?.getAnnotations() ?? [],
+        setAnnotations: (list) => c()?.setAnnotations(list) ?? { loaded: 0, skipped: list.length },
+        addAnnotation: (a) => c()?.addAnnotation(a) ?? null,
+        updateAnnotation: (id, patch) => c()?.updateAnnotation(id, patch) ?? null,
+        removeAnnotation: (id) => c()?.removeAnnotation(id) ?? false,
+        setAnnotationTool: (tool) => c()?.setAnnotationTool(tool),
         getState: () => c()?.getState() ?? idle(),
         subscribe: (l) => c()?.subscribe(l) ?? (() => {}),
         toggleFullscreen: async () => {
@@ -406,6 +437,7 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
           fitWidth: caps.zoom && toolbarItems?.fitWidth !== false,
           fitPage: caps.zoom && toolbarItems?.fitPage !== false,
           print: caps.print && toolbarItems?.print !== false,
+          annotate: caps.annotate && !annotate?.readOnly && toolbarItems?.annotate !== false,
         }
       : { ...toolbarItems }
   const [searchOpen, setSearchOpen] = useState(false)
@@ -522,6 +554,12 @@ export const DocViewer = forwardRef<ViewerHandle, DocViewerProps>(function DocVi
       thumbnailsOpen={thumbsOpen}
       onOutline={outline && caps.outline ? toggleOutline : undefined}
       outlineOpen={outlineOpen}
+      onAddNote={
+        caps.annotate && !annotate?.readOnly
+          ? () => controllerRef.current?.setAnnotationTool(state.annotationTool === 'note' ? 'select' : 'note')
+          : undefined
+      }
+      addNoteActive={state.annotationTool === 'note'}
       labels={labels}
       items={items}
       extra={toolbarExtra}

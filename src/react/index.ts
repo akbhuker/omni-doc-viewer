@@ -46,5 +46,16 @@ export {
   type OutlineProvider,
   type WatermarkOptions,
 } from '../core/types'
+export type {
+  Annotation,
+  AnnotationType,
+  AnnotationRect,
+  AnnotationPatch,
+  AnnotationChange,
+  AnnotationTool,
+  AnnotationLoadResult,
+  AnnotateOptions,
+  NewAnnotation,
+} from '../core/annotate/types'
 export { setPdfWorkerSrc } from '../core/renderers/pdf/worker'
 export { registerRenderer, unregisterRenderer } from '../core/registry'

@@ -7,6 +7,8 @@ import { printDocument } from './print'
 import { readSelection, trackSelection, type SelectionContext } from './selection'
 import { createStore } from './store'
 import { createWatermarkManager } from './watermark'
+import { cloneAnnotation, invalidWarning, parseAnnotationList, parseAnnotationsLoose } from '../annotate/model'
+import type { Annotation, AnnotationTool } from '../annotate/types'
 import { domText, joinPages } from '../text-extract'
 import type {
   LoadOverrides,
@@ -18,7 +20,7 @@ import type {
 } from './types'
 
 const IDLE_SEARCH = { query: '', status: 'idle', total: 0, current: 0, caseSensitive: false, wholeWord: false } as const
-const NO_CAPABILITIES = { paged: false, zoom: false, print: false, rotate: false, search: false, thumbnails: false, outline: false, rescale: false, forms: false } as const
+const NO_CAPABILITIES = { paged: false, zoom: false, print: false, rotate: false, search: false, thumbnails: false, outline: false, rescale: false, forms: false, annotate: false } as const
 /** Stage padding (px per side pair) subtracted when fitting to the scroller. */
 const STAGE_PADDING = 36
 const NO_ZOOM_TYPES = new Set(['video', 'audio', 'html'])
@@ -33,6 +35,7 @@ export function initialViewerState(opts: Partial<ViewerOptions> = {}): ViewerSta
     zoom: typeof opts.initialZoom === 'number' ? opts.initialZoom : 1,
     rotation: opts.initialRotation ?? 0,
     viewMode: opts.initialViewMode ?? 'paged',
+    annotationTool: 'select',
     search: { ...IDLE_SEARCH },
     capabilities: { ...NO_CAPABILITIES },
   }
@@ -93,6 +96,24 @@ export function createViewer(options: ViewerOptions): ViewerController {
   let nativeZoom = 1
   const watermark = createWatermarkManager(options.watermark)
   let stopSelection: (() => void) | undefined
+  /**
+   * The annotation list while no document can hold it (before the first load, while one loads) and across a
+   * reload of the same source; kept current from the renderer's change events. A different source starts over.
+   */
+  let annotationCache: Annotation[] = []
+  /**
+   * A list the host gave to `setAnnotations()` while no document could take it (one was still loading): handed to the
+   * document once it has loaded, so it is not overwritten by what the renderer started with. Only that call sets it.
+   */
+  let pendingAnnotations: Annotation[] | undefined
+  /** Take a list from the host into the cache; what is not valid (or not even a list) is skipped, with one warning. */
+  const adoptAnnotations = (list: unknown): void => {
+    const parsed = parseAnnotationsLoose(list)
+    annotationCache = parsed.annotations
+    const w = invalidWarning(parsed.skipped, parsed.reasons)
+    if (w) options.onWarning?.(w)
+  }
+  adoptAnnotations(options.annotations)
   let searchRun = 0
   let detachGestures: (() => void) | undefined
   /**
@@ -262,6 +283,15 @@ export function createViewer(options: ViewerOptions): ViewerController {
     abort?.abort()
     const controller = new AbortController()
     abort = controller
+    if (lastSource !== undefined && lastSource !== source) {
+      annotationCache = []
+      pendingAnnotations = undefined
+    }
+    // The list for this document, when the caller has one (it replaces whatever was kept).
+    if (overrides?.annotations !== undefined) {
+      adoptAnnotations(overrides.annotations)
+      pendingAnnotations = undefined
+    }
     lastSource = source
     lastOverrides = overrides
     teardownResult()
@@ -273,6 +303,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
       ...(fitMode ? { zoom: 1 } : {}),
       status: 'loading',
       error: null,
+      annotationTool: 'select',
       page: 1,
       pageCount: 1,
       progress: undefined,
@@ -307,6 +338,16 @@ export function createViewer(options: ViewerOptions): ViewerController {
         },
         onWarning: options.onWarning,
         onNavigate: (page) => goToPage(page),
+        annotate: overrides?.annotate ?? options.annotate,
+        annotations: annotationCache,
+        onAnnotationsChange: (list, change) => {
+          if (controller.signal.aborted || destroyed) return
+          annotationCache = list.map(cloneAnnotation) // a copy: the host owns `list`
+          options.onAnnotationsChange?.(list, change)
+        },
+        onAnnotationToolChange: (tool) => {
+          if (!controller.signal.aborted && !destroyed) store.set({ annotationTool: tool })
+        },
         theme: overrides?.theme ?? options.theme,
         onFormChange: (values) => {
           if (!controller.signal.aborted && !destroyed) options.onFormChange?.(values)
@@ -320,6 +361,10 @@ export function createViewer(options: ViewerOptions): ViewerController {
       }
       result = r
       pages = r.pages ?? []
+      // A list the host set while this document was loading wins over the one the renderer started with.
+      if (pendingAnnotations && r.setAnnotations) r.setAnnotations(pendingAnnotations)
+      pendingAnnotations = undefined
+      if (r.getAnnotations) annotationCache = r.getAnnotations() // what the renderer kept after validating the list
       watermark.attach(pages, host)
       store.set({
         status: 'loaded',
@@ -337,6 +382,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
           outline: !!r.outline,
           rescale: typeof r.setScale === 'function',
           forms: typeof r.getFormFields === 'function',
+          annotate: typeof r.getAnnotations === 'function',
         },
       })
       applyVisibility()
@@ -739,6 +785,8 @@ export function createViewer(options: ViewerOptions): ViewerController {
           pages,
           printHtml: result?.getPrintHtml?.(),
           watermark: watermark.resolved(),
+          // Highlights live in the overlay, not in the file: print page images with them painted in.
+          annotated: !!result?.getAnnotations?.().some((a) => a.type === 'highlight'),
           renderPageImage: result?.renderPageImage && ((n, o) => result!.renderPageImage!(n, o)),
           pageCount: state().pageCount,
           baseScale: baseScale(),
@@ -845,6 +893,27 @@ export function createViewer(options: ViewerOptions): ViewerController {
     getText,
     getSelection: () => readSelection(selectionContext),
     setWatermark: (w) => watermark.set(w),
+
+    getAnnotations: () => (result?.getAnnotations ? result.getAnnotations() : annotationCache.map(cloneAnnotation)),
+    setAnnotations(list) {
+      if (result?.setAnnotations) {
+        const outcome = result.setAnnotations(list)
+        annotationCache = result.getAnnotations?.() ?? annotationCache
+        return outcome
+      }
+      const parsed = parseAnnotationList(list)
+      annotationCache = parsed.annotations
+      pendingAnnotations = parsed.annotations
+      const w = invalidWarning(parsed.skipped, parsed.reasons)
+      if (w) options.onWarning?.(w)
+      return { loaded: parsed.annotations.length, skipped: parsed.skipped }
+    },
+    addAnnotation: (a) => result?.addAnnotation?.(a) ?? null,
+    updateAnnotation: (id, patch) => result?.updateAnnotation?.(id, patch) ?? null,
+    removeAnnotation: (id) => result?.removeAnnotation?.(id) ?? false,
+    setAnnotationTool(tool: AnnotationTool) {
+      result?.setAnnotationTool?.(tool)
+    },
 
     handleKeyDown(e) {
       if (e.ctrlKey || e.metaKey) {

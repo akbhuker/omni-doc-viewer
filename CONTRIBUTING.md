@@ -75,6 +75,9 @@ omni-doc-viewer/
 │  │  ├─ types.ts              #   all public types and error classes
 │  │  ├─ mime.ts               #   MIME/extension tables
 │  │  ├─ viewer/               #   download/print helpers (used by the React toolbar)
+│  │  ├─ annotate/             #   highlights and comments (format-independent): model.ts (validation + coordinates),
+│  │  │                          #   store.ts (the list), layer.ts (the drawing), ui.ts (menu + comment box), manager.ts (glue),
+│  │  │                          #   canvas.ts (painting highlights into a printed page image)
 │  │  ├─ table/                #   the grid shared by spreadsheets and CSV: windowed rows, selection, copy, search
 │  │  └─ renderers/            #   one module per format, each lazy-loaded
 │  │     ├─ pdf.ts             #     pdf.js — canvas + text layer, virtualized (pdf/range.ts feeds it a URL PDF in pieces)
@@ -206,7 +209,22 @@ git checkout -b fix/pptx-zero-slides     # or feat/…, docs/…, refactor/…, 
 | change the toolbar | `src/react/Toolbar.tsx`, styles in `src/react/styles.ts` |
 | change download/print | `src/core/viewer/download.ts`, `src/core/viewer/print.ts` |
 | change fillable PDF forms | which values a field has and how `setFormValues()` writes them: `src/core/renderers/pdf/forms.ts` (pure, tested in `test/unit/pdf-forms.test.ts`); reading the fields, `onFormChange` and saving: `src/core/renderers/pdf/form-session.ts`; how the page draws them: the annotation layer in `src/core/renderers/pdf/index.ts` and the input styles in `css.ts`; which bytes download/print use: `src/core/viewer/controller.ts` |
+| change highlights and comments | `src/core/annotate/` (see below); the PDF renderer only asks it for a layer per page (`src/core/renderers/pdf/index.ts`, search for `annot`) |
 | change the outline (table of contents) sidebar | the tree in `src/core/viewer/outline.ts`; what each format lists in `src/core/renderers/pdf/outline.ts`, `docx-outline.ts`, `pptx/titles.ts` and (Markdown) `markdown.ts`; shared helper `src/core/outline.ts` |
+
+### How annotations work (highlights and comments)
+
+Everything lives in `src/core/annotate/`, and it knows nothing about pdf.js, so another format can reuse it later. Read the files in this order:
+
+1. `types.ts` and `model.ts`: the `Annotation` shape, `parseAnnotation()` (validation: **everything that comes from a host application is untrusted**, so check types, finite numbers and lengths) and the coordinate functions. Annotations are stored in *PDF points on the unrotated page*, so they do not change with zoom or rotation; `rectToDisplay()` / `rectFromDisplay()` turn them into what is on screen for each of the four rotations.
+2. `store.ts`: the list in memory (add, update, remove, `set`), which validates and emits events.
+3. `layer.ts`: draws one page's annotations into a `div.odv-annot-layer` using **percentages** of the page box, so the browser keeps them in place while you zoom. Only `textContent`, attributes and CSSOM styles are used, never `innerHTML`: comment text must not be able to inject markup.
+4. `ui.ts`: the little menu over selected text and the comment dialog. They are appended to `document.body` and positioned with `position: fixed`, because a page is a `contain: paint` box that would clip them.
+5. `manager.ts`: connects all of it to the page elements (selection to annotations, clicks, keyboard, focus, the `onChange` callback). The PDF renderer creates one manager and calls `createLayer(page)` each time it (re)renders a page, which is how annotations survive virtualization.
+
+The renderer's part is deliberately small (search `annot` in `src/core/renderers/pdf/index.ts`). It makes a layer with `createLayer(page)` and tells the manager with `commitLayer(page, layer)` once that render is the one on screen (a render that is dropped half way never gets updates). The page's turn (view rotation) reaches the manager and the print painter through one function, `annotationTurn`, so there is one place to change if pages are ever drawn with another base rotation. Printing paints the highlights into the page images with `canvas.ts` (see `printPdfPages` in `src/core/viewer/print.ts`).
+
+To try a change by hand, run `pnpm dev:demo` and open a PDF with `annotate={{ enabled: true }}`. Tests: `test/unit/annotate-*.test.ts` (validation, coordinates), `test/dom/annotate-manager.test.ts` and `test/dom/controller.annotations.test.ts` (events, API, dialogs), and `test/browser/annotate.test.ts` (real pdf.js: the rectangles line up with the text at 100% and 200% zoom and rotated, they survive scrolling away and back, print).
 
 ### Write a test first
 
