@@ -7,6 +7,27 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). Do not edit it by
 hand — write good commit messages instead.
 
+## [0.3.0](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.7...omni-doc-viewer-v0.3.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **pdf:** RenderResult.bytes is undefined for a PDF opened from a URL with range loading. Use `result.bytes ?? await result.getBytes?.()`, or set pdf.rangeLoading to false to keep the old behaviour.
+
+### Features
+
+* highlights and comments on PDFs ([ba4ac42](https://github.com/akbhuker/omni-doc-viewer/commit/ba4ac42b5fafdf5387513d069ad6dcde4b86db9e))
+* **pdf:** fill in PDF forms ([8d2aea4](https://github.com/akbhuker/omni-doc-viewer/commit/8d2aea43753bb6341184772c2fe0e5face0a95b5))
+* **pdf:** open big PDFs from a URL in pieces ([67d92d5](https://github.com/akbhuker/omni-doc-viewer/commit/67d92d5d785a5c28ce6bc1d53044e9ed718d8877))
+* **tiff:** decode TIFF pages in a web worker ([3fd6e6f](https://github.com/akbhuker/omni-doc-viewer/commit/3fd6e6fabf63138f6191cde7b0955204486c1481))
+* **viewer:** keyboard and screen-reader accessibility ([6d7e4c9](https://github.com/akbhuker/omni-doc-viewer/commit/6d7e4c92fb3a85ef80ce50e8c6f2ea7bc951c84d))
+* Vue, Svelte and web-component versions ([ea42c8a](https://github.com/akbhuker/omni-doc-viewer/commit/ea42c8aeb1ec00ef4a1f1c677dc436d0acb2a0a2))
+
+
+### Bug Fixes
+
+* **pdf:** honour each page's own /Rotate ([4981c62](https://github.com/akbhuker/omni-doc-viewer/commit/4981c62b0d64e661d7c74522948284c41c5d148b))
+
 ## [0.2.7](https://github.com/akbhuker/omni-doc-viewer/compare/omni-doc-viewer-v0.2.6...omni-doc-viewer-v0.2.7) (2026-12-21)
 
 
