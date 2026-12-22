@@ -26,6 +26,7 @@ import { DocViewer } from 'omni-doc-viewer/react'
 - [Installation](#installation)
 - [Quick start](#quick-start)
   - [React](#react)
+  - [Vue, Svelte and the web component](#vue-svelte-and-the-web-component)
   - [Without a framework](#without-a-framework)
 - [Loading a document](#loading-a-document)
   - [Big PDFs from a URL (range loading)](#big-pdfs-from-a-url-range-loading)
@@ -42,6 +43,10 @@ import { DocViewer } from 'omni-doc-viewer/react'
   - [Annotations (highlights and comments)](#annotations-highlights-and-comments)
   - [Theming, dark mode & CSP](#theming-dark-mode--csp)
   - [Customizing the toolbar & translations](#customizing-the-toolbar--translations)
+- [Vue](#vue)
+- [Svelte](#svelte)
+- [Web component (any framework / plain HTML)](#web-component-any-framework--plain-html)
+  - [What the Vue, Svelte and element wrappers do not include](#what-the-vue-svelte-and-element-wrappers-do-not-include)
 - [Core API (framework-agnostic)](#core-api-framework-agnostic)
   - [`renderDocument(options)`](#renderdocumentoptions)
   - [`createViewer(options)` — the viewer controller](#createvieweroptions--the-viewer-controller)
@@ -115,7 +120,7 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Big code and log files stay smooth** — code, JSON and plain text are laid out in chunks that the browser skips until they scroll into view, so a 100 000-line file or a 10 MB log opens in a fraction of a second, with line numbers, copy, search and print intact.
 - **Faxes and scans** — multi-page TIFFs get one page box per image up front and only the pages near the viewport are decoded (and freed again when far away); fax pixels (204 × 98 dpi) are shown with the right aspect.
 - **Per-format lazy loading** — a consumer who only shows PDFs never ships the Excel/PowerPoint/Markdown code.
-- **Framework-agnostic core + optional React wrapper** — use it anywhere, or drop in `<DocViewer />`.
+- **Framework-agnostic core + wrappers for React, Vue, Svelte and plain HTML** — use the core anywhere, drop in React's `<DocViewer />` or Vue's `DocViewer`, add the `use:docViewer` Svelte action, or use the `<omni-doc-viewer>` custom element in any page or framework ([Vue](#vue), [Svelte](#svelte), [web component](#web-component-any-framework--plain-html)).
 - **First-class TypeScript** — full types, no `@types` package needed.
 - **SSR-safe** — inert on the server, renders on the client.
 
@@ -166,7 +171,7 @@ yarn add omni-doc-viewer
 bun add omni-doc-viewer
 ```
 
-- **React is optional.** It's a peer dependency you only need if you import `omni-doc-viewer/react`. The core (`omni-doc-viewer`) has no UI-framework dependency.
+- **React and Vue are optional.** They are peer dependencies you only need if you import `omni-doc-viewer/react` or `omni-doc-viewer/vue`. The core (`omni-doc-viewer`), the Svelte action and the web component have no UI-framework dependency.
 - **ESM and CommonJS** builds are both shipped, with TypeScript declarations.
 - **Node ≥ 18** to build/develop; at runtime it targets evergreen browsers.
 
@@ -174,6 +179,10 @@ bun add omni-doc-viewer
 // package.json "exports"
 "."        // → renderDocument, detect, types, … (framework-agnostic)
 "./react"  // → <DocViewer />, DocViewerProps, …
+"./vue"    // → DocViewer (Vue 3 component)
+"./svelte" // → docViewer (Svelte action)
+"./element"        // → defineDocViewerElement() for <omni-doc-viewer> (no side effects)
+"./element/define" // → registers <omni-doc-viewer> on import
 ```
 
 ---
@@ -209,6 +218,22 @@ export function Example() {
   )
 }
 ```
+
+### Vue, Svelte and the web component
+
+```vue
+<DocViewer :source="file" pagination />          <!-- import { DocViewer } from 'omni-doc-viewer/vue' -->
+```
+
+```svelte
+<div use:docViewer={{ source: file, pagination: true }} />   <!-- import { docViewer } from 'omni-doc-viewer/svelte' -->
+```
+
+```html
+<omni-doc-viewer src="/docs/report.pdf" pagination></omni-doc-viewer>   <!-- import 'omni-doc-viewer/element/define' -->
+```
+
+Props, events and methods: [Vue](#vue), [Svelte](#svelte), [web component](#web-component-any-framework--plain-html).
 
 ### Without a framework
 
@@ -992,6 +1017,202 @@ createOutlineTree(viewer, { container })   // uses messages.outlineLabel / outli
 
 ---
 
+## Vue
+
+```bash
+npm install omni-doc-viewer vue   # Vue >= 3.3
+```
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import { DocViewer, type DocViewerInstance } from 'omni-doc-viewer/vue'
+
+const file = ref<File | string>('/docs/report.pdf')
+const viewer = ref<DocViewerInstance | null>(null)
+</script>
+
+<template>
+  <input type="file" @change="(e) => (file = (e.target as HTMLInputElement).files![0]!)" />
+  <button @click="viewer?.nextPage()">Next page</button>
+
+  <DocViewer
+    ref="viewer"
+    :source="file"
+    pagination
+    height="70vh"
+    :pdf="{ scale: 2 }"
+    @load="(meta) => console.log(meta.type, meta.pageCount)"
+    @error="(err) => console.error(err)"
+    @page-change="(page, total) => console.log(page, total)"
+  />
+</template>
+```
+
+`DocViewer` is a plain `defineComponent` (no `.vue` file, so nothing to compile) and has the same props as the [React component](#props) except the toolbar-related ones (see [what the wrappers do not include](#what-the-vue-svelte-and-element-wrappers-do-not-include)). It renders in `onMounted`, so it is inert during server-side rendering (use it inside `<ClientOnly>` in Nuxt only if you hit a bundler edge). Unmounting destroys the viewer. Edits inside a reactive `pdf` / `labels` / ... object are noticed too.
+
+**When does it load again?** Exactly these changes reload the document: a different `source` (compared by identity), `type`, `theme`, `initialViewMode`, `initialZoom`, `gestures`, any *value* inside `pdf` / `pptx` / `docx` / `csv` / `xlsx` / `html` / `code` / `limits` (compared by value, so a fresh object literal with the same values does not), and a change in the text of the renderer strings in `labels` (compared by what they say, so inline functions do not). Flipping `pagination` rebuilds the viewer (a different layout) and loads again, keeping a numeric zoom. Nothing else reloads: callbacks, `watermark` (repainted in place), `height`, `styleNonce`, `statusOverlay`, the loading / error / password texts in `labels`, and `fetchOptions` / `renderers` / `fallback` on their own (they are read the next time a document loads). A `pdf.password` that is a function never counts as a change.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `source` | `string \| File \| Blob \| ArrayBuffer \| Uint8Array \| Response \| { base64 }` | none | Nothing is shown (and nothing loaded) without one. |
+| `type` | `DocType` | auto-detected | Skip detection. |
+| `renderers`, `fallback` | as in React | | Custom renderers for this viewer. |
+| `fetchOptions` | `RequestInit \| (url) => RequestInit` | | Headers / credentials for URL sources. |
+| `pagination` | `boolean` | `false` | A scrollable viewport with page-by-page or continuous layout, zoom, gestures and keyboard shortcuts. |
+| `initialViewMode` | `'paged' \| 'continuous'` | `'paged'` | |
+| `initialZoom` | `number \| 'fit-width' \| 'auto'` | `'auto'` | |
+| `gestures` | `boolean` | `true` | Pinch / Ctrl+wheel zoom, swipe to flip pages. |
+| `height` | `number \| string` | `'80vh'` | Height of the viewport when `pagination` is on. |
+| `watermark` | `string \| WatermarkOptions` | | Repaints in place. |
+| `theme` | `'light' \| 'dark' \| 'auto'` | | |
+| `keyboardShortcuts` | `boolean` | `true` | `false` takes no key at all (see [Accessibility](#accessibility)). Plain keys typed in a form field or text widget, and IME composition, are never shortcuts; <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>P</kbd> and zoom still work in a field. |
+| `ariaLabel` | `string` | file name, else `'Document'` | Accessible name of the viewer, which is a `role="region"`. |
+| `alt` | `string` | file name | Alt text of an image document; `''` marks it decorative. Changing it loads again. |
+| `annotate` | `AnnotateOptions` | | [Highlights and comments](#annotations-highlights-and-comments) on a PDF (`{ enabled: true }`). Changing it loads again; the annotations stay. |
+| `annotations` | `Annotation[]` | | The saved annotations: taken over with each new `source` and when their content changes (an equal list does nothing). |
+| `styleNonce` | `string` | | CSP nonce for the injected stylesheets. |
+| `labels` | `Partial<DocViewerLabels>` | English | Translate the renderers' text and the loading / error / password states. |
+| `statusOverlay` | `boolean` | `true` | Turn off to draw your own loading / error UI from `stateChange`. The built-in password form is then off too: pass `pdf.password`, or an encrypted PDF ends in the normal error state. |
+| `pdf`, `pptx`, `docx`, `csv`, `xlsx`, `html`, `code`, `limits` | as in React | | [Per-format tuning](#configuration--per-format-tuning). |
+
+Events (emit names are camelCase; `@page-change` and `@pageChange` both work in templates):
+
+| Event | Arguments |
+|---|---|
+| `load` | `(meta: RenderMeta)` |
+| `error` | `(error: Error)` |
+| `warning` | `(warning: RenderWarning)` |
+| `progress` | `(loaded: number, total?: number)` |
+| `pageChange` | `(page: number, total: number)` |
+| `selectionChange` | `(selection: DocumentSelection \| null)` |
+| `stateChange` | `(state: ViewerState)` |
+| `annotationsChange` | `(list: Annotation[], change: AnnotationChange)` |
+| `formChange` | `(values: Record<string, PdfFormValue>)` ([PDF forms](#pdf-forms)) |
+
+Methods (on a template ref; safe to call before the document has loaded): `goToPage`, `nextPage`, `prevPage`, `getPage`, `getPageCount`, `setZoom`, `zoomIn`, `zoomOut`, `resetZoom`, `fitWidth`, `fitPage`, `rotate`, `setRotation`, `setViewMode`, `toggleViewMode`, `search`, `findNext`, `findPrev`, `clearSearch`, `print`, `download`, `getOutline`, `goToOutlineItem`, `getText`, `getSelection`, `getAnnotations`, `setAnnotations`, `addAnnotation`, `updateAnnotation`, `removeAnnotation`, `setAnnotationTool`, `getFormFields`, `getFormValues`, `setFormValues`, `getFilledBytes`, `getState`, `subscribe`, `toggleFullscreen`, `getController`, `getElement`. They are the same as the [React `ref` handle](#imperative-api-ref).
+
+---
+
+## Svelte
+
+```bash
+npm install omni-doc-viewer
+```
+
+No extra package and no compiler plugin: `docViewer` is a [Svelte action](https://svelte.dev/docs/svelte/use), which is just a function `(node, options) => { update, destroy }`, so it works in Svelte 4 and Svelte 5 alike.
+
+```svelte
+<script lang="ts">
+  import { docViewer, type ViewerController } from 'omni-doc-viewer/svelte'
+
+  let file: File | string = '/docs/report.pdf'
+  let controller: ViewerController | null = null
+  let page = 1
+</script>
+
+<button on:click={() => controller?.nextPage()}>Next page {page}</button>
+
+<div
+  style="height: 70vh"
+  use:docViewer={{
+    source: file,
+    pagination: true,
+    pdf: { scale: 2 },
+    onController: (c) => (controller = c),
+  }}
+  on:load={(e) => console.log(e.detail.type, e.detail.pageCount)}
+  on:error={(e) => console.error(e.detail)}
+  on:pagechange={(e) => (page = e.detail.page)}
+/>
+```
+
+In Svelte 5 use `onload={...}` / `onpagechange={...}` instead of `on:load`; the action is the same. The options object is read again whenever it changes (`update`): a new `source` or a changed tuning value loads again, `watermark`, `height`, callbacks and the rest apply in place. The element you put the action on keeps its own class and style (give it a height when using `pagination`); the viewer is added inside it and removed again on destroy.
+
+The options are the [Vue props](#vue) (`source`, `type`, `pagination`, `height`, `labels`, `pdf`, ...) plus callbacks: `onLoad`, `onError`, `onWarning`, `onProgress`, `onPageChange`, `onSelectionChange`, `onStateChange`, `onAnnotationsChange`, `onFormChange`, and `onController(controller | null)`, which hands you the controller (`goToPage()`, `search()`, `print()`, ...) once the viewer exists and `null` when it is destroyed.
+
+Events are `CustomEvent`s fired on the element (they do not bubble): `load` (`detail`: the `RenderMeta`), `error` (the `Error`), `progress` (`{ loaded, total }`), `pagechange` (`{ page, total }`), `warning`, `selectionchange`, `statechange`, `annotationschange` (`{ annotations, change }`), `formchange` (the values). `DocViewerEvent<'load'>` and friends type them.
+
+---
+
+## Web component (any framework / plain HTML)
+
+`<omni-doc-viewer>` is a standard custom element, so it works in plain HTML, Angular, Solid, Lit, Astro, Alpine, htmx pages, or any framework with custom-element support.
+
+```bash
+npm install omni-doc-viewer
+```
+
+```html
+<script type="module">
+  import 'omni-doc-viewer/element/define'   // registers <omni-doc-viewer>
+</script>
+
+<omni-doc-viewer src="/docs/report.pdf" pagination height="600" theme="auto"></omni-doc-viewer>
+```
+
+Without a bundler, load it from a CDN that rewrites bare imports (the viewer's engines are dependencies it loads on demand), for example `import 'https://esm.sh/omni-doc-viewer/element/define'`.
+
+Choose the tag yourself (or register it later, once) with `defineDocViewerElement`:
+
+```ts
+import { defineDocViewerElement } from 'omni-doc-viewer/element'
+
+defineDocViewerElement('my-doc-viewer')   // default: 'omni-doc-viewer'
+```
+
+Importing `omni-doc-viewer/element` has **no side effects** (it is also safe on a server: `defineDocViewerElement()` does nothing there). Only `omni-doc-viewer/element/define` registers the default tag, and it is the only file marked in `sideEffects`, so bundlers keep it.
+
+**Attributes** (simple values; every attribute also has a property):
+
+| Attribute | Property | Notes |
+|---|---|---|
+| `src` | `src` / `source` | A URL. |
+| `type` | `type` | Skip format detection. |
+| `theme` | `theme` | `light`, `dark` or `auto`. |
+| `pagination` | `pagination` | Boolean attribute: present means on (`pagination="false"` means off). |
+| `initial-view-mode` | `initialViewMode` | `paged` or `continuous`. |
+| `initial-zoom` | `initialZoom` | `auto`, `fit-width` or a number such as `1.25`. An empty or non-positive value counts as not set (the default `auto` applies). |
+| `gestures` | `gestures` | On by default; `gestures="false"` turns it off. |
+| `height` | `height` | A number means px (`600`), or any CSS length (`70vh`). |
+| `watermark` | `watermark` | Text. |
+| `style-nonce` | `styleNonce` | CSP nonce for the injected stylesheets. |
+| `status-overlay` | `statusOverlay` | `status-overlay="false"` hides the built-in loading / error / password states (an encrypted PDF then needs `pdf.password`, or ends in the error state). |
+| `keyboard-shortcuts` | `keyboardShortcuts` | On by default; `keyboard-shortcuts="false"` takes no key at all. |
+| `alt` | `alt` | Alt text of an image document. |
+
+**Properties only** (objects and files): `source` (also `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, `Response`, `{ base64 }`), `fetchOptions`, `renderers`, `fallback`, `labels`, `watermark` as an object, `ariaLabel` (the accessible name of the viewer region; it replaces the browser's own `ariaLabel` property on this element), `annotate`, `annotations`, and the per-format tuning `pdf`, `pptx`, `docx`, `csv`, `xlsx`, `html`, `code`, `limits`.
+
+```js
+const viewer = document.querySelector('omni-doc-viewer')
+viewer.fetchOptions = { headers: { Authorization: `Bearer ${token}` } }
+viewer.pdf = { scale: 2 }
+viewer.source = fileInput.files[0]            // a File, Blob or bytes
+viewer.addEventListener('load', (e) => console.log(e.detail.type, e.detail.pageCount))
+viewer.nextPage()
+```
+
+Several property writes in the same task cause one load. Reloading follows the same rules as [Vue](#vue) (see *When does it load again?* there; the same rules apply to the Svelte action's `update`). Properties set before the element is defined are picked up when it is.
+
+**Events** are `CustomEvent`s that do not bubble: `load` (`detail`: the `RenderMeta`), `error` (the `Error`), `progress` (`{ loaded, total }`), `pagechange` (`{ page, total }`), `warning`, `selectionchange`, `statechange` (the `ViewerState`), `annotationschange` (`{ annotations, change }`) and `formchange` (the field values). `viewer.addEventListener('load', (e) => ...)` is typed in TypeScript, and `HTMLElementTagNameMap` knows `'omni-doc-viewer'`.
+
+**Methods** are the controller's: `goToPage`, `nextPage`, `prevPage`, `setZoom`, `zoomIn`, `fitWidth`, `rotate`, `toggleViewMode`, `search`, `findNext`, `print`, `download`, `getText`, `getState`, `getController`, ... (the same list as [Vue](#vue)). They are safe to call before the document has loaded.
+
+**Lifecycle.** The viewer is built when the element is connected and destroyed when it is removed from the page. Two limits to know:
+
+- A move to another parent in the same task (`parent.appendChild(el)`) keeps the viewer, but a real removal does not: if you remove the element and put it back after an `await` (or any later task), it is destroyed in between, so the document **loads again** (and the page, zoom and search are back to the start).
+- Moving the element into **another document** (an iframe or a popup window) is not supported. The viewer, its stylesheets and its print frame belong to the document the element was first connected in; create a new element in the other document instead.
+
+Rendering needs the browser, so the element is inert on a server.
+
+**Why light DOM and not shadow DOM?** The library adds its stylesheets to the document (`document.adoptedStyleSheets`, or a `<style>` tag with your CSP nonce), and the print frame copies those same sheets. A shadow root would not see them, so the viewer would have to inject everything again per element and keep the two in sync; theme tokens (`--odv-*`) and your own CSS would also be unable to reach inside. In the light DOM the viewer styles itself, you can restyle it with ordinary CSS and the `--odv-*` variables, and `styleNonce` keeps working. The cost is that the page's global CSS can reach the viewer's markup, like it can with the React and Vue versions.
+
+### What the Vue, Svelte and element wrappers do not include
+
+They are a thin shell over the framework-agnostic [`createViewer`](#createvieweroptions--the-viewer-controller), and they ship **without the React toolbar, the thumbnail sidebar and the outline sidebar**. You get the scrollable viewport (`pagination`), keyboard shortcuts (arrows, PageUp/PageDown, Home/End, Ctrl/Cmd +/-/0, Ctrl/Cmd+P, `f`), pinch and swipe gestures, the loading / error / password states, and every controller method, so you build the buttons you want with your own UI. Of the [accessibility](#accessibility) features they have the labelled region (`ariaLabel`), `role="document"` on the scroll area, `alt`, `keyboardShortcuts` and the same typing / IME rules for shortcuts; the live announcements (page, search result, zoom), the find bar and the toolbar's roving focus belong to the React toolbar and are not included. `getOutline()`, `search()` and the other data methods work as in React. The core also exports `createThumbnailStrip` and `createOutlineTree` if you want the sidebars.
+
+---
+
 ## Core API (framework-agnostic)
 
 ```ts
@@ -1095,6 +1316,19 @@ interface ViewerState {
 `keyboardShortcuts: false` makes `handleKeyDown()` consume nothing, and `alt` sets the alt text of an image document. `handleKeyDown()` never handles a plain key typed into a field, editable content or text widget (it looks at the real origin of the event, through shadow roots; this includes the inputs of a [PDF form](#pdf-forms)), nor an IME composition, so it is safe to call it for every `keydown` that bubbles up to your container; call it only for keys pressed inside the viewer. <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> (zoom) still work with focus in a field, since they are not typing.
 
 The controller has the same methods as the React [`ViewerHandle`](#imperative-api-ref) (except `toggleFullscreen()`, which is React-level) plus `load(source, overrides?)`, `reload()`, `getResult()`, `setWatermark(watermark)` and `destroy()`. Its options also take `onSelectionChange`, `watermark` and `onFormChange` (see [Text extraction & selection](#text-extraction--selection), [Watermark](#watermark) and [PDF forms](#pdf-forms)).
+
+### `mountViewer(container, options)` — the viewer shell
+
+`createViewer` needs you to build the DOM (a scroll container, a host, a loading message) and to decide when to reload. `mountViewer` does that for you and is what the Vue, Svelte and web-component wrappers are made of. It adds the viewer inside `container`, shows the loading / error / password states, and reloads on `update()` only when something that affects the document changed (the same rules as React). It takes the [Vue props](#vue) plus the `onLoad` ... `onStateChange` callbacks and `onController`.
+
+```ts
+import { mountViewer } from 'omni-doc-viewer'
+
+const mount = mountViewer(el, { source: file, pagination: true, height: 600 })
+mount.update({ source: otherFile, pagination: true, height: 600 })  // a full set of options each time
+mount.api.nextPage()      // every controller method, safe before the document loads
+mount.destroy()           // removes what it added; `el` and its other children stay
+```
 
 ### `RenderResult`
 
@@ -1665,18 +1899,24 @@ const view = await renderDocument({ container: el, source })
 const viewer = createViewer({ host: el, pagination: true })
 await viewer.load(source)
 
-// Vue 3 (in onMounted, with a template ref)
-onMounted(async () => { viewer = createViewer({ host: elRef.value }); await viewer.load(source) })
-onUnmounted(() => viewer?.destroy())
-
-// Svelte (in onMount)
-onMount(() => { const v = createViewer({ host: el }); v.load(source); return () => v.destroy() })
+// Vanilla — the viewer shell the Vue, Svelte and element wrappers use: scrollable stage, loading / error / password
+// states, reloads when the options change. `update()` takes a full set of options each time.
+const mount = mountViewer(el, { source, pagination: true })
+mount.update({ source: otherSource, pagination: true })
+mount.api.nextPage()
+mount.destroy()
 ```
 
-For React, prefer the wrapper:
+Prefer the wrappers where there is one:
 
 ```tsx
-import { DocViewer } from 'omni-doc-viewer/react'
+import { DocViewer } from 'omni-doc-viewer/react'   // React
+```
+
+```ts
+import { DocViewer } from 'omni-doc-viewer/vue'      // Vue 3
+import { docViewer } from 'omni-doc-viewer/svelte'   // Svelte 4 and 5 (an action)
+import 'omni-doc-viewer/element/define'              // <omni-doc-viewer> for any framework or plain HTML
 ```
 
 ### Next.js / SSR
@@ -1708,7 +1948,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
   - `highlight.js` — only when a code, JSON or Markdown file with code fences is opened and highlighting is on: the core (about 22 KB gzipped before your bundler minifies it) plus one grammar of 1–6 KB gzipped (JavaScript/TypeScript also load the small XML grammar for JSX). Languages are never auto-detected, so no other grammar is fetched. Set `code={{ highlight: false }}` to skip it entirely.
   - `utif2` (with its `pako` dependency) — only when a TIFF is opened. EPUB and RTF need no engine beyond `jszip`/DOMPurify (RTF is parsed by built-in code).
 
-`"sideEffects": false` lets bundlers tree-shake unused exports.
+The package's `"sideEffects"` lists only `dist/element/define.js` and `dist/element/define.cjs` (the file that registers `<omni-doc-viewer>`); everything else is side-effect free, so bundlers can tree-shake unused exports.
 
 ---
 
