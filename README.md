@@ -59,6 +59,7 @@ import { DocViewer } from 'omni-doc-viewer/react'
 - [Error handling](#error-handling)
 - [The pdf.js worker (bundler setup)](#the-pdfjs-worker-bundler-setup)
 - [The spreadsheet worker](#the-spreadsheet-worker)
+- [The TIFF worker](#the-tiff-worker)
 - [Framework integration](#framework-integration)
   - [Next.js / SSR](#nextjs--ssr)
 - [Bundle size & lazy loading](#bundle-size--lazy-loading)
@@ -118,7 +119,7 @@ Most "free" document viewers force a bad trade-off. They either:
 - **Safe Markdown and EPUB** — rendered HTML is sanitized with DOMPurify (no XSS from untrusted files). Inline styles in a Markdown file are kept (they are formatting) but confined to the document's own area, so a file cannot paint a fake dialog over your application. EPUB chapters are also stripped of the book's own CSS, never fetch anything from the network (images come from inside the book only) and get a namespaced DOM.
 - **Syntax highlighting** — source code, JSON and Markdown code fences are coloured with [highlight.js](https://highlightjs.org/) (one small grammar per language, loaded on demand, themeable and dark-mode aware). Huge files switch it off automatically and stay instant.
 - **Big code and log files stay smooth** — code, JSON and plain text are laid out in chunks that the browser skips until they scroll into view, so a 100 000-line file or a 10 MB log opens in a fraction of a second, with line numbers, copy, search and print intact.
-- **Faxes and scans** — multi-page TIFFs get one page box per image up front and only the pages near the viewport are decoded (and freed again when far away); fax pixels (204 × 98 dpi) are shown with the right aspect.
+- **Faxes and scans** — multi-page TIFFs get one page box per image up front and only the pages near the viewport are decoded, in a Web Worker so a big scan never freezes the page (and freed again when far away); fax pixels (204 × 98 dpi) are shown with the right aspect.
 - **Per-format lazy loading** — a consumer who only shows PDFs never ships the Excel/PowerPoint/Markdown code.
 - **Framework-agnostic core + wrappers for React, Vue, Svelte and plain HTML** — use the core anywhere, drop in React's `<DocViewer />` or Vue's `DocViewer`, add the `use:docViewer` Svelte action, or use the `<omni-doc-viewer>` custom element in any page or framework ([Vue](#vue), [Svelte](#svelte), [web component](#web-component-any-framework--plain-html)).
 - **First-class TypeScript** — full types, no `@types` package needed.
@@ -135,7 +136,7 @@ Most "free" document viewers force a bad trade-off. They either:
 | **Excel / OpenDocument** | `.xlsx` `.xls` `.xlsm` `.xlsb` `.xltx` `.xltm` `.ods` `.fods` | [SheetJS CE 0.20](https://github.com/SheetJS/sheetjs) via [`@e965/xlsx`](https://www.npmjs.com/package/@e965/xlsx) | sheet tabs + virtualized table (column letters, merged cells, column widths, number formats, cell fill colours, bold / italic / underline / strike-through, font colours, alignment and wrap text (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`), hyperlinks, frozen panes; hidden sheets, rows and columns hidden), cell selection and copy, search across every sheet — see [Spreadsheets](#spreadsheets). Only the cell data is read: **macros in `.xlsm`/`.xlsb`/`.xltm` are never executed**. |
 | **PowerPoint** | `.pptx` | [pptx-preview](https://www.npmjs.com/package/pptx-preview) + [emf-converter](https://www.npmjs.com/package/emf-converter) | HTML/CSS slides (EMF/WMF rasterized) |
 | **Image** | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.svg` `.bmp` `.avif` `.ico` | native | `<img>` |
-| **TIFF / fax** | `.tif` `.tiff` | [utif2](https://github.com/photopea/UTIF.js) | one `<canvas>` page per image (IFD), decoded lazily near the viewport and freed when far; thumbnails; non-square fax pixels corrected; reduced-resolution thumbnails inside the file are skipped |
+| **TIFF / fax** | `.tif` `.tiff` | [utif2](https://github.com/photopea/UTIF.js) | one `<canvas>` page per image (IFD), decoded lazily near the viewport in a [Web Worker](#the-tiff-worker) and freed when far; thumbnails; non-square fax pixels corrected; reduced-resolution thumbnails inside the file are skipped |
 | **EPUB** | `.epub` | built-in + [JSZip](https://stuk.github.io/jszip/) + [DOMPurify](https://github.com/cure53/DOMPurify) | one page per linear spine item; sanitized HTML in one readable style (the book's CSS is ignored); images served from the zip as object URLs; searchable; the book's table of contents feeds the outline sidebar |
 | **RTF** | `.rtf` | built-in parser | a readable page: text formatting, paragraphs, lists, simple tables, PNG/JPEG pictures, http/https/mailto links; searchable |
 | **Markdown** | `.md` `.markdown` `.mdown` `.mkd` | [marked](https://github.com/markedjs/marked) + [DOMPurify](https://github.com/cure53/DOMPurify) (+ [highlight.js](https://highlightjs.org/) for code fences) | sanitized HTML, fenced code highlighted; inline styles kept but confined to the article |
@@ -155,7 +156,7 @@ Need another format (DICOM, MOBI, …)? [Register your own renderer](#custom-ren
 - **PowerPoint fidelity:** slides are a *readable preview* — animations, transitions, 3D, charts, SmartArt, OLE objects and speaker notes are not reproduced.
 - **RTF is a readable preview, not a layout engine.** Character formatting, paragraphs, indents, lists, simple tables, PNG/JPEG pictures and http/https/mailto links are shown; headers/footers, footnotes, styles, text boxes/shapes, EMF/WMF pictures and OLE objects are skipped (a `rtf/unsupported-pictures` warning counts skipped pictures).
 - **EPUB ignores the book's own styling** (CSS, fonts, inline styles), so every book looks the same and nothing can load remote content. Audio, video, scripted/interactive and fixed-layout content, and **DRM-protected books** (`EPUB_ENCRYPTED`) are not supported; remote images are never fetched.
-- **TIFF:** only classic TIFF is read (no BigTIFF) and only the compressions [utif2](https://github.com/photopea/UTIF.js) can decode — none, CCITT G3/G4, LZW, PackBits, Deflate and baseline JPEG. A page with anything else (JPEG 2000, ZSTD, LZMA, old-style JPEG, planar layouts …) shows an explanatory message instead of its pixels while the other pages still render. Pages above 100 megapixels or 32 767 px on a side are refused (`TIFF_INVALID`). Decoding runs on the main thread, one page at a time.
+- **TIFF:** only classic TIFF is read (no BigTIFF) and only the compressions [utif2](https://github.com/photopea/UTIF.js) can decode — none, CCITT G3/G4, LZW, PackBits, Deflate and baseline JPEG. A page with anything else (JPEG 2000, ZSTD, LZMA, old-style JPEG, planar layouts …) shows an explanatory message instead of its pixels while the other pages still render. Pages above 100 megapixels or 32 767 px on a side are refused (`TIFF_INVALID`). Pages are decoded one at a time in a [Web Worker](#the-tiff-worker) (on the page's own thread when no worker can start); the same size and structure limits apply in both places.
 
 ---
 
@@ -420,6 +421,7 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 | `docx` | `DocxTuning` | — | Word rendering options — headers/footers/comments/tracked changes/page breaks ([details](#configuration--per-format-tuning)). |
 | `csv` | `{ delimiter?, maxRows? }` | auto / 200 000 | Force a delimiter; cap the rows kept in memory ([details](#configuration--per-format-tuning)). |
 | `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows?, worker?, workerSrc? }` | false / false / 200 000 / true / bundled | Show hidden sheets; show hidden rows and columns; cap the rows parsed per sheet; read in a Web Worker and where its script lives ([details](#the-spreadsheet-worker)). |
+| `tiff` | `{ worker?, workerSrc? }` | true / bundled | Decode TIFF pages in a Web Worker and where its script lives ([details](#the-tiff-worker)). |
 | `html` | `{ sanitize?, height? }` | true / 80vh | HTML sanitization & iframe height. |
 | `code` | `{ highlight?, language?, maxHighlightLength? }` | true / by file name / 300 000 | Syntax highlighting for code, JSON and Markdown fences ([details](#configuration--per-format-tuning)). |
 | `limits` | `{ maxUncompressedBytes?, maxCompressionRatio? }` | 1 GiB / 200 | Zip-bomb limits for docx, pptx, xlsx and the EPUB book budget ([details](#security)). |
@@ -874,7 +876,7 @@ Tokens: `--odv-font`, `--odv-bg`, `--odv-fg`, `--odv-fg-muted`, `--odv-border`, 
 
 **Visible changes to the default look** (made for WCAG AA contrast): `--odv-fg-muted` is darker (`#636368` light, `#9a9aa2` dark), `--odv-input-border` is darker (`#8a8a90` light, `#8a8a94` dark) so field borders are visible, links in Markdown, EPUB and RTF and the pressed-button colour are a darker shade of the accent, and keyboard focus now draws a 2 px outline. If you override these tokens, check your own contrast.
 
-**Content Security Policy.** Stylesheets are injected through constructable stylesheets (`adoptedStyleSheets`), which CSP `style-src` doesn't restrict; where that API is missing they fall back to `<style>` elements carrying your nonce: `<DocViewer styleNonce={nonce} />` or `renderDocument({ styleNonce })` / `setStyleNonce(nonce)`. Inline styles are set through the CSSOM (`element.style.x = …`), which is likewise CSP-clean. The pdf.js worker needs `worker-src` to allow its URL (or `blob:` when a CDN fallback is used); so does the [spreadsheet worker](#the-spreadsheet-worker).
+**Content Security Policy.** Stylesheets are injected through constructable stylesheets (`adoptedStyleSheets`), which CSP `style-src` doesn't restrict; where that API is missing they fall back to `<style>` elements carrying your nonce: `<DocViewer styleNonce={nonce} />` or `renderDocument({ styleNonce })` / `setStyleNonce(nonce)`. Inline styles are set through the CSSOM (`element.style.x = …`), which is likewise CSP-clean. The pdf.js worker needs `worker-src` to allow its URL (or `blob:` when a CDN fallback is used); so do the [spreadsheet worker](#the-spreadsheet-worker) and the [TIFF worker](#the-tiff-worker).
 
 ### Customizing the toolbar & translations
 
@@ -1051,7 +1053,7 @@ const viewer = ref<DocViewerInstance | null>(null)
 
 `DocViewer` is a plain `defineComponent` (no `.vue` file, so nothing to compile) and has the same props as the [React component](#props) except the toolbar-related ones (see [what the wrappers do not include](#what-the-vue-svelte-and-element-wrappers-do-not-include)). It renders in `onMounted`, so it is inert during server-side rendering (use it inside `<ClientOnly>` in Nuxt only if you hit a bundler edge). Unmounting destroys the viewer. Edits inside a reactive `pdf` / `labels` / ... object are noticed too.
 
-**When does it load again?** Exactly these changes reload the document: a different `source` (compared by identity), `type`, `theme`, `initialViewMode`, `initialZoom`, `gestures`, any *value* inside `pdf` / `pptx` / `docx` / `csv` / `xlsx` / `html` / `code` / `limits` (compared by value, so a fresh object literal with the same values does not), and a change in the text of the renderer strings in `labels` (compared by what they say, so inline functions do not). Flipping `pagination` rebuilds the viewer (a different layout) and loads again, keeping a numeric zoom. Nothing else reloads: callbacks, `watermark` (repainted in place), `height`, `styleNonce`, `statusOverlay`, the loading / error / password texts in `labels`, and `fetchOptions` / `renderers` / `fallback` on their own (they are read the next time a document loads). A `pdf.password` that is a function never counts as a change.
+**When does it load again?** Exactly these changes reload the document: a different `source` (compared by identity), `type`, `theme`, `initialViewMode`, `initialZoom`, `gestures`, any *value* inside `pdf` / `pptx` / `docx` / `csv` / `xlsx` / `tiff` / `html` / `code` / `limits` (compared by value, so a fresh object literal with the same values does not), and a change in the text of the renderer strings in `labels` (compared by what they say, so inline functions do not). Flipping `pagination` rebuilds the viewer (a different layout) and loads again, keeping a numeric zoom. Nothing else reloads: callbacks, `watermark` (repainted in place), `height`, `styleNonce`, `statusOverlay`, the loading / error / password texts in `labels`, and `fetchOptions` / `renderers` / `fallback` on their own (they are read the next time a document loads). A `pdf.password` that is a function never counts as a change.
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
@@ -1074,7 +1076,7 @@ const viewer = ref<DocViewerInstance | null>(null)
 | `styleNonce` | `string` | | CSP nonce for the injected stylesheets. |
 | `labels` | `Partial<DocViewerLabels>` | English | Translate the renderers' text and the loading / error / password states. |
 | `statusOverlay` | `boolean` | `true` | Turn off to draw your own loading / error UI from `stateChange`. The built-in password form is then off too: pass `pdf.password`, or an encrypted PDF ends in the normal error state. |
-| `pdf`, `pptx`, `docx`, `csv`, `xlsx`, `html`, `code`, `limits` | as in React | | [Per-format tuning](#configuration--per-format-tuning). |
+| `pdf`, `pptx`, `docx`, `csv`, `xlsx`, `tiff`, `html`, `code`, `limits` | as in React | | [Per-format tuning](#configuration--per-format-tuning). |
 
 Events (emit names are camelCase; `@page-change` and `@pageChange` both work in templates):
 
@@ -1181,7 +1183,7 @@ Importing `omni-doc-viewer/element` has **no side effects** (it is also safe on 
 | `keyboard-shortcuts` | `keyboardShortcuts` | On by default; `keyboard-shortcuts="false"` takes no key at all. |
 | `alt` | `alt` | Alt text of an image document. |
 
-**Properties only** (objects and files): `source` (also `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, `Response`, `{ base64 }`), `fetchOptions`, `renderers`, `fallback`, `labels`, `watermark` as an object, `ariaLabel` (the accessible name of the viewer region; it replaces the browser's own `ariaLabel` property on this element), `annotate`, `annotations`, and the per-format tuning `pdf`, `pptx`, `docx`, `csv`, `xlsx`, `html`, `code`, `limits`.
+**Properties only** (objects and files): `source` (also `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, `Response`, `{ base64 }`), `fetchOptions`, `renderers`, `fallback`, `labels`, `watermark` as an object, `ariaLabel` (the accessible name of the viewer region; it replaces the browser's own `ariaLabel` property on this element), `annotate`, `annotations`, and the per-format tuning `pdf`, `pptx`, `docx`, `csv`, `xlsx`, `tiff`, `html`, `code`, `limits`.
 
 ```js
 const viewer = document.querySelector('omni-doc-viewer')
@@ -1252,6 +1254,7 @@ function renderDocument(options: RenderOptions): Promise<RenderResult>
 | `docx` | `DocxTuning` | Word options (headers, footers, comments, changes, page breaks). |
 | `csv` | `{ delimiter?, maxRows? }` | Delimiter override; row cap (default 200 000). |
 | `xlsx` | `{ showHiddenSheets?, showHiddenCells?, maxRows?, worker?, workerSrc? }` | Hidden sheets; hidden rows/columns; per-sheet row cap; the [worker](#the-spreadsheet-worker). |
+| `tiff` | `{ worker?, workerSrc? }` | Decode pages in a Web Worker; its script URL ([details](#the-tiff-worker)). |
 | `html` | `{ sanitize?, height? }` | HTML sanitization & iframe height. |
 | `code` | `{ highlight?, language?, maxHighlightLength? }` | Syntax highlighting for code, JSON and Markdown fences. |
 | `limits` | `{ maxUncompressedBytes?, maxCompressionRatio? }` | Zip-bomb limits (default 1 GiB inflated, ratio 200); see [Security](#security). |
@@ -1346,7 +1349,7 @@ interface RenderResult {
   rotate?(deg): Promise<void> | void           // native rotation
   goToPage?(n): void | Promise<void>           // e.g. switch spreadsheet tab (a big sheet's rows may have to arrive first)
   getPrintHtml?(): string                      // full printable HTML when the DOM only holds a window of the data
-  preparePrint?(): Promise<void>               // resolves when getPrintHtml() has everything (data that arrives in the background); the viewer awaits it before printing
+  preparePrint?(): Promise<void>               // resolves when getPrintHtml() has everything (data that arrives in the background, TIFF pages decoded in the worker); the viewer awaits it before printing
   getText?(page?, signal?): Promise<string>    // plain text of a page / the whole document
   renderPageImage?(page, { dpi, signal }): Promise<{ blob, width, height }>   // page raster, used to print a watermarked PDF
   search?: SearchProvider                      // in-document search
@@ -1546,6 +1549,10 @@ interface RenderTuning {
     worker?: boolean           // read workbooks in a Web Worker so the page never freezes. Default true
     workerSrc?: string         // URL of the spreadsheet worker script when your bundler can't resolve it (see worker section)
   }
+  tiff?: {
+    worker?: boolean           // decode TIFF pages in a Web Worker so the page never freezes. Default true
+    workerSrc?: string         // URL of the TIFF worker script when your bundler can't resolve it (see the TIFF worker section)
+  }
   html?: {
     sanitize?: boolean         // DOMPurify before display (the iframe is sandboxed regardless). Default true
     height?: string            // iframe height. Default '80vh'
@@ -1579,6 +1586,8 @@ interface RenderTuning {
 | `xlsx.showHiddenCells` | `false` | Show rows and columns hidden in the workbook. When some are hidden, an `xlsx/hidden-cells` warning says how many. They are only hidden from view: the original file, including its download, still contains them. |
 | `xlsx.worker` | `true` | Read and search workbooks in a Web Worker. `false` reads on the page's own thread (the page freezes while a big file opens) and never starts a worker. If a worker can't start, the page falls back by itself and warns `xlsx/worker-fallback`. See [the spreadsheet worker](#the-spreadsheet-worker). |
 | `xlsx.workerSrc` | bundled | URL of the spreadsheet worker script (`dist/xlsx.worker.standalone.js` hosted by you), for bundlers that can't resolve the bundled one. |
+| `tiff.worker` | `true` | Decode TIFF pages in a Web Worker. `false` decodes on the page's own thread (the page freezes while a big page decodes) and never starts a worker. If a worker can't start, the page falls back by itself and warns `tiff/worker-fallback`. See [the TIFF worker](#the-tiff-worker). |
+| `tiff.workerSrc` | bundled | URL of the TIFF worker script (`dist/tiff.worker.standalone.js` hosted by you), for bundlers that can't resolve the bundled one. |
 | `code.highlight` | `true` | Set `false` to show code, JSON and Markdown fences as plain monospace text (nothing from highlight.js is downloaded). |
 | `code.language` | from the file name | Force a language for a file without a useful extension (`'python'`, `'ts'`, `'dockerfile'`, …). Unknown names stay plain: the language is never guessed. Does not affect Markdown fences, which use their own ```` ```lang ```` tag. |
 | `code.maxHighlightLength` | `300000` | Highlighting runs on the main thread (about 0.3–0.4 s for 300 000 characters in Chrome), so larger files, and files with a line over 1000 characters (minified bundles), are shown plain. For Markdown the budget is shared by all fences in the document. Raise it if you accept a longer pause. |
@@ -1729,6 +1738,9 @@ Warning codes currently emitted:
 | `xlsx/truncated` | A sheet exceeded `xlsx.maxRows`; `details = { sheet, rows, total }`. |
 | `xlsx/hidden-cells` | A sheet has hidden rows or columns that aren't shown (see `xlsx.showHiddenCells`); `details = { sheet, rows, cols }`. |
 | `xlsx/worker-fallback` | The spreadsheet worker couldn't start (blocked by a CSP, a bundler that didn't emit it, `file://`, a wrong `xlsx.workerSrc`); the workbook is read on the page's own thread, which freezes the page while a big file opens. `details = { reason, workerSrc }`. See [the spreadsheet worker](#the-spreadsheet-worker). |
+| `tiff/worker-fallback` | The TIFF worker couldn't start (blocked by a CSP, a bundler that didn't emit it, `file://`, a wrong `tiff.workerSrc`), or died after it started; the remaining pages are decoded on the page's own thread, which freezes the page while a big page decodes. `details = { reason, workerSrc }`. See [the TIFF worker](#the-tiff-worker). |
+| `tiff/page-failed` | A TIFF page can't be shown (unsupported compression, damaged data, a decoder error); the page shows a message and the others still render; `details = { page }`. |
+| `tiff/truncated` / `tiff/page-limit` | The TIFF's page list is damaged or looping and only the readable pages are shown / there are more than 5 000 pages and only the first 5 000 are shown. |
 | `xlsx/sheet-failed` | A sheet could not be read after the workbook was open (the worker died, e.g. out of memory); `details = { sheet }`. |
 | `code/highlight-failed` | The syntax highlighter (or the grammar for this language) couldn't be loaded, e.g. offline or blocked by a CSP; the code is shown as plain text. |
 | `html/unsanitized` | DOMPurify couldn't run or didn't work in this environment; only the iframe sandbox protects the page. |
@@ -1887,6 +1899,85 @@ Other things to know:
 
 ---
 
+## The TIFF worker
+
+Decompressing a big TIFF page (LZW, Deflate or CCITT, in JavaScript) takes seconds, and on the page's own thread that freezes everything: no scrolling, no clicks, no spinner. So TIFF and fax files are read **in a Web Worker**: the directory scan with all of its [safety limits](#security) and the pixel decoding both run there, and the page only paints the pixels it gets back. The decoded pixels are *transferred* (moved, not copied) to the page, which draws them into the page's `<canvas>` a band of rows at a time so the page keeps painting while a big page arrives.
+
+How the page and the worker split the work:
+
+- When a TIFF opens, the page gives the worker its own copy of the file and gets back the size of every page, so a 200-page fax scrolls and paginates at once. Nothing is decoded yet.
+- A page is decoded when it comes near the viewport (one at a time, in order), and its canvas is freed when it scrolls away. A page that scrolls away before its turn is never asked for. Once its decode has started it cannot be interrupted: the pixels are dropped if the page is still away when they arrive, and a page that scrolls back in meanwhile joins the decode that is under way instead of starting another.
+- Thumbnails use the same decode. **Printing** needs every page: the viewer awaits `preparePrint()`, which decodes the pages that are not on screen (one at a time, overlapping calls share one run) and keeps them as PNGs for `getPrintHtml()`. Those PNGs are let go as soon as `getPrintHtml()` has built the markup, so they are not held for the life of the viewer; if you call `getPrintHtml()` yourself, await `preparePrint()` before **every** call, otherwise pages that were never shown print as a "could not be decoded" note. While a print is being prepared, memory holds the PNG of every page plus the finished markup (a second copy of them), so printing a document of hundreds of big colour pages needs memory for both.
+- Destroying the viewer, loading another document or aborting the load **terminates the worker** (and whatever it was decoding).
+- If the worker dies after it started (out of memory, a crash), the remaining pages are decoded on the page's own thread, with one `tiff/worker-fallback` warning; a reply the page cannot read fails only the page it was for.
+- Errors are the same as before: a file that is not a readable TIFF rejects with `TIFF_INVALID`; a page that cannot be decoded shows its message and warns `tiff/page-failed`, and the other pages still render.
+
+The worker is resolved the way modern bundlers expect, from the library's own file:
+
+```js
+new Worker(new URL('./tiff.worker.js', import.meta.url), { type: 'module' })
+```
+
+**Vite, webpack 5, Parcel and Next.js** see that and emit the worker as a hashed asset: nothing to configure for a production build. The package ships two worker files in `dist/`:
+
+| File | What it is |
+| --- | --- |
+| `tiff.worker.js` | What the bundler picks up. utif2 is inside (about 290 kB, readable), so it imports nothing. |
+| `tiff.worker.standalone.js` | The same worker, minified (about 115 kB), for hosting yourself. |
+
+Before using a worker the library waits for its hello message, so a worker that cannot load is detected (a 404, an SPA `index.html` served in its place, a blocked CSP, a bundler that left the URL alone): the render then **falls back to decoding on the page's own thread** and reports a `tiff/worker-fallback` warning whose `details.reason` says why. Nothing else changes; only a big page freezes the page again.
+
+#### Vite
+
+This was checked with a real app that installs the packed library (`pnpm pack`) and opens a `.tiff` through both `createViewer` and `<DocViewer>` (`omni-doc-viewer/react`), in headless Chromium and Firefox. Vite versions tried: 8.4, 7.3 and 5.4 (6 was not tried; the [spreadsheet worker](#the-spreadsheet-worker) behaved the same on 6 as on 5 and 7). The TIFF worker has utif2 inside its file (utif2 is CommonJS, and Vite's dev server serves a worker without pre-bundling it), so it needs nothing from your bundler's dependency handling:
+
+| Setup | Vite 8 | Vite 5, 6, 7 |
+| --- | --- | --- |
+| `vite build` + `vite preview` (production) | worker | worker |
+| `vite` dev, no configuration | **worker** | **falls back** (`tiff/worker-fallback`) |
+| `vite` dev with `tiff.workerSrc` (below) | worker | worker |
+
+- **Vite 8: nothing to configure**, in dev or in production.
+- **Vite 5, 6 and 7 in dev** pre-bundle the library into `node_modules/.vite/deps/`, and the worker file is not copied there: the worker URL points to `.vite/deps/tiff.worker.js`, which does not exist, so the page decodes the pages itself and warns. A production build is not affected. Fix it with the explicit URL (works with and without React):
+
+```tsx
+// 1. copy node_modules/omni-doc-viewer/dist/tiff.worker.standalone.js into your public/ folder
+// 2.
+<DocViewer source={file} tiff={{ workerSrc: '/tiff.worker.standalone.js' }} />
+renderDocument({ container, source: file, tiff: { workerSrc: '/tiff.worker.standalone.js' } })
+```
+
+  The `optimizeDeps.exclude: ['omni-doc-viewer']` alternative described for the [spreadsheet worker](#the-spreadsheet-worker) applies here too (it was not re-tested for TIFF).
+- **Production builds on every version** emit the worker as its own hashed file (`tiff.worker-<hash>.js`). The worker has no `import()` and no imports, so Vite 5-7 can build it as an IIFE.
+
+#### Any other bundler that cannot resolve the worker
+
+Host `dist/tiff.worker.standalone.js` yourself (copy it into your `public/` folder) and set `tiff.workerSrc`:
+
+```tsx
+<DocViewer source={file} tiff={{ workerSrc: '/tiff.worker.standalone.js' }} />
+renderDocument({ container, source: file, tiff: { workerSrc: '/tiff.worker.standalone.js' } })
+```
+
+Other things to know:
+
+- **CSP.** The worker needs `worker-src` to allow its URL (`'self'` for a file you host; bundlers emit it next to your other assets). When it is blocked, the fallback above applies. The decoded pixels are drawn on the page, so no `img-src` or `blob:` rule is involved.
+- **No worker at all** (`tiff: { worker: false }`, SSR, an old browser): the page decodes the pages itself, as before. Where there is no `Worker` (or none can start) you get one `tiff/worker-fallback` warning **per document opened**, unless you set `worker: false`, which never warns.
+- **CommonJS** builds fall back the same way when the bundler cannot locate the worker.
+- **Memory.** The file is held twice while the viewer shows it (once on the page, once in the worker, which gets its own copy). Printing keeps the prepared PNGs until the markup is built (see above). A decoded page lives in the worker only while it is being decoded; the page then holds one canvas per page near the viewport. A 36-megapixel page is about 144 MB of canvas.
+- **What it does not do.** The decode of one page is not split across workers, so a big page takes about as long to appear as before; what changes is that the page stays usable while it does.
+- **Measured** with a 6000 x 6000 pixel (36 megapixel) Deflate page, the same file with and without the worker in one test (`test/browser/tiff-worker.perf.test.ts`). The worker costs the page one short task (about 0.1 s in Chrome: allocating the 144 MB canvas), the page-side decode blocks it for the whole decode:
+
+  | Engine | Longest timer gap, worker | Longest timer gap, on the page | Longest frame gap, worker | Longest frame gap, on the page |
+  | --- | --- | --- | --- | --- |
+  | Chromium | 0.14-0.23 s | 1.0-1.5 s | 0.12-0.15 s | 1.0-1.5 s |
+  | Firefox | 0.06-0.19 s | 1.1-10 s | 0.05-0.19 s | 1.1-10 s |
+  | WebKit (on a machine with a load average of 175) | 0.7-0.8 s | 3.7-4.8 s | 1.0-1.3 s | 4.5-5.3 s |
+
+  The page showed its first page after about the same time either way (1.2-1.7 s in Chromium). The numbers are one developer machine's; the test only asserts ratios against the control.
+
+---
+
 ## Framework integration
 
 The core is framework-agnostic: give it a DOM element and a source.
@@ -1946,7 +2037,7 @@ The package is built around **dynamic imports**, so you only pay for the formats
   - `marked` + `dompurify` — only when a Markdown file is opened.
   - `jszip` — only for PPTX media extraction and EPUB books.
   - `highlight.js` — only when a code, JSON or Markdown file with code fences is opened and highlighting is on: the core (about 22 KB gzipped before your bundler minifies it) plus one grammar of 1–6 KB gzipped (JavaScript/TypeScript also load the small XML grammar for JSX). Languages are never auto-detected, so no other grammar is fetched. Set `code={{ highlight: false }}` to skip it entirely.
-  - `utif2` (with its `pako` dependency) — only when a TIFF is opened. EPUB and RTF need no engine beyond `jszip`/DOMPurify (RTF is parsed by built-in code).
+  - `utif2` (with its `pako` dependency) — only when a TIFF is opened. It is inside the [TIFF worker](#the-tiff-worker) file (about 290 kB, loaded by the worker only); the page itself loads it only when it has to decode without a worker. EPUB and RTF need no engine beyond `jszip`/DOMPurify (RTF is parsed by built-in code).
 
 The package's `"sideEffects"` lists only `dist/element/define.js` and `dist/element/define.cjs` (the file that registers `<omni-doc-viewer>`); everything else is side-effect free, so bundlers can tree-shake unused exports.
 
@@ -1960,7 +2051,7 @@ The package's `"sideEffects"` lists only `dist/element/define.js` and `dist/elem
 - **Word and PowerPoint files are untrusted markup.** `docx-preview` and `pptx-preview` build their own DOM from the file, so a pass over everything they produce (and over whatever they add later, such as charts) removes what could run code or touch the network, and reports it once per document as `docx/removed-unsafe-content` / `pptx/removed-unsafe-content` with counts. Removed: `<script>`, `<iframe>`, `<object>`, `<embed>`, form controls, `<base>`, `<meta>`, `<link>`, external SVG `<use>` and animation elements; every `on*` attribute, `srcdoc`, `srcset` and the like; links that are not `http(s)`, `mailto` or an in-document `#anchor` (`javascript:`, `vbscript:`, `data:`, `file:`, `ppaction:` … are unlinked, their text stays); images and media that are not `blob:` or inline `data:` (a remote or linked picture is never requested: nothing is fetched on behalf of the document); and CSS the file smuggles in through font names, list text or VML shapes, namely `url()` to anything but an inline image or font, `@import`, `expression()`, `image-set()`, bindings, and rules that escape the document's own scope (a crafted value can't close its rule and restyle your page). Normal formatting, fonts, colours, tables, lists and embedded pictures are left alone. Kept links open in a new tab with `rel="noopener noreferrer"`, and in-document anchors scroll inside the document without touching the page's URL or hash. For PowerPoint the package is also cleaned before the engine reads it: external relationships (hyperlinks, linked pictures, linked media, OLE) are dropped, and linked pictures become a blank image so the layout is kept. A Word `altChunk` (embedded HTML, which `docx-preview` would put in an unsandboxed iframe) is shown as sanitized inline markup instead: no frame, object or embed element is ever created. Every id in a Word document gets a per-document prefix (with in-document links and `url(#…)` references rewritten to match) and `name` attributes are dropped, so a bookmark called `location` or `alert` can't shadow properties of your page (DOM clobbering).
 - **A document can only paint inside its own area.** A Markdown file keeps its inline `style=""` attributes, and Word / PowerPoint engines write positioned markup (a crafted Word file can even add `position` rules to the generated stylesheet), so a file could otherwise ask for `position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 2147483647` and draw a fake login or dialog over your application, or take its clicks. The viewer prevents that: the element it creates around the document (the Markdown article, the Word / PowerPoint root, each PDF page, each thumbnail) is a containment boundary (`contain: paint`, plus an identity `transform` that WebKit needs), written inline with `!important` through the CSSOM so no CSS in the file can undo it and a strict CSP still allows it. Everything the document positions, fixed or absolute, whatever its `z-index`, is laid out against that element and clipped to it, in Chromium, Firefox and WebKit. The styles stay; they just cannot leave. Legitimate wide content is not cut off: tables and code blocks scroll by themselves, a wide block in a Markdown file scrolls sideways inside the article, and zoomed Word pages and slides still scroll in your scroll area. Popovers (`popover` and the buttons that open them) are removed from Markdown, EPUB and Word / PowerPoint markup, because the browser draws them in a layer above everything that no containment reaches. The printed copy is deliberately printed without the boundary (the print frame is a separate hidden document). Checked in real browsers by `test/browser/containment.test.ts`. One visible side effect: the thin shadow around a Word page or slide is cut at the document's own edge when a page exactly fills the viewer's width.
 - **RTF becomes DOM, never markup.** The parser is iterative (deep nesting or a huge `\bin` length can't hang or overflow it), the page is built with `createElement`/`textContent` only, and links are limited to `http`, `https` and `mailto`.
-- **TIFF files are bounds-checked before decoding.** The image directory is read by the library itself with every count, offset and dimension validated (utif2's own parser is only given validated pixel data), so a hostile file can't ask for billions of values or a gigapixel canvas; the total tag data read, the number of directories visited and overlapping directories/value ranges are capped across the whole file, not per tag.
+- **TIFF files are bounds-checked before decoding.** The checks run inside the TIFF worker (or, with no worker, on the page), before utif2 sees a byte. The image directory is read by the library itself with every count, offset and dimension validated (utif2's own parser is only given validated pixel data), so a hostile file can't ask for billions of values or a gigapixel canvas; the total tag data read, the number of directories visited and overlapping directories/value ranges are capped across the whole file, not per tag.
 - **Markdown and HTML are sanitized.** Untrusted Markdown can contain raw HTML; the generated HTML is run through **DOMPurify** before it touches the DOM, stripping `<script>`, inline event handlers (`onerror`, …), `javascript:`/`vbscript:` URLs and `<iframe>`s. Syntax highlighting never uses `innerHTML`: highlighted code is rebuilt from `createElement`/text nodes and only used when its text equals the source. HTML files are sanitized the same way **and** displayed inside an `<iframe sandbox>` with every permission off, so nothing in them can run, navigate, or reach your page.
 - **PDF form values are data, not markup.** A field's value (from the file, typed by the reader or set with `setFormValues()`) reaches the page only through `value`, `textContent` and attributes, never `innerHTML`, and PDF JavaScript is never run (the pdf.js scripting sandbox is not created), so a value such as `<img src=x onerror=...>` is shown as text. Checked in `test/browser/pdf.forms.test.ts`.
 - **Annotation text is text.** The comment, author and quote of an annotation are only ever written with `textContent` (and the author, quote and comment in accessible names with `setAttribute`), never parsed as HTML; a list loaded with `setAnnotations()` or `annotations` is validated (types, finite numbers in range, hex colours only, bounded lengths and counts) and only the known fields are copied.

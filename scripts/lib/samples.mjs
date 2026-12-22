@@ -798,6 +798,90 @@ export async function makeTiff() {
 }
 
 // ---------------------------------------------------------------------------
+// Big TIFF — for the TIFF worker tests: the first page is 6000 x 6000 pixels (36 megapixels, about 108 MB of
+// raw RGB that take a second or more to inflate and convert), a smooth gradient so the file stays small (a few MB),
+// written as Deflate strips of 128 rows (the way scanners and image tools write big pages). The second page is a small
+// checkerboard, so the file is also a multi-page one. Classic TIFF, little endian.
+// ---------------------------------------------------------------------------
+export async function makeBigTiff({ width = 6000, height = 6000 } = {}) {
+  const { deflateSync } = await import('node:zlib')
+  const ROWS = 128
+  const gradient = (w, y0, n) => {
+    const px = Buffer.alloc(w * n * 3)
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < w; x++) px.set([(x >> 4) * 3 & 255, ((y0 + y) >> 4) * 3 & 255, 160], (y * w + x) * 3) // 16 px bands: tiny once deflated
+    return px
+  }
+  const checkerboard = (w, y0, n) => {
+    const px = Buffer.alloc(w * n * 3)
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < w; x++) px.set(((x >> 5) + ((y0 + y) >> 5)) & 1 ? [34, 87, 214] : [240, 244, 252], (y * w + x) * 3)
+    return px
+  }
+  const pages = [
+    { w: width, h: height, paint: gradient },
+    { w: 1200, h: 800, paint: checkerboard },
+  ]
+
+  const parts = [Buffer.alloc(8)]
+  parts[0].write('II', 0, 'latin1')
+  parts[0].writeUInt16LE(42, 2)
+  let pos = 8
+  const push = (buf) => {
+    const at = pos
+    parts.push(buf)
+    pos += buf.length
+    if (pos & 1) {
+      parts.push(Buffer.alloc(1))
+      pos += 1
+    }
+    return at
+  }
+  const ifdOffsets = []
+  const nextPointerAt = []
+  for (const p of pages) {
+    const stripAt = []
+    const stripLen = []
+    for (let y0 = 0; y0 < p.h; y0 += ROWS) {
+      const strip = deflateSync(p.paint(p.w, y0, Math.min(ROWS, p.h - y0)), { level: 1 })
+      stripAt.push(push(strip))
+      stripLen.push(strip.length)
+    }
+    // Entries: [tag, type (3 = SHORT, 4 = LONG), values]. Arrays of more than one value live outside the entry.
+    const entries = [
+      [256, 4, [p.w]], [257, 4, [p.h]], [258, 3, [8, 8, 8]], [259, 3, [8]], [262, 3, [2]],
+      [273, 4, stripAt], [277, 3, [3]], [278, 4, [ROWS]], [279, 4, stripLen],
+    ]
+    const size = (e) => (e[1] === 3 ? 2 : 4) * e[2].length
+    const outLine = entries.reduce((n, e) => n + (size(e) > 4 ? size(e) + (size(e) & 1) : 0), 0)
+    const ifdAt = pos
+    const buf = Buffer.alloc(2 + entries.length * 12 + 4 + outLine)
+    buf.writeUInt16LE(entries.length, 0)
+    let extraAt = 2 + entries.length * 12 + 4
+    entries.forEach((e, i) => {
+      const o = 2 + i * 12
+      buf.writeUInt16LE(e[0], o)
+      buf.writeUInt16LE(e[1], o + 2)
+      buf.writeUInt32LE(e[2].length, o + 4)
+      const write = (at) => e[2].forEach((v, k) => (e[1] === 3 ? buf.writeUInt16LE(v, at + 2 * k) : buf.writeUInt32LE(v, at + 4 * k)))
+      if (size(e) <= 4) write(o + 8)
+      else {
+        buf.writeUInt32LE(ifdAt + extraAt, o + 8)
+        write(extraAt)
+        extraAt += size(e) + (size(e) & 1)
+      }
+    })
+    ifdOffsets.push(ifdAt)
+    nextPointerAt.push(ifdAt + 2 + entries.length * 12)
+    push(buf)
+  }
+  const out = Buffer.concat(parts)
+  out.writeUInt32LE(ifdOffsets[0], 4)
+  nextPointerAt.forEach((at, i) => out.writeUInt32LE(ifdOffsets[i + 1] ?? 0, at))
+  return out
+}
+
+// ---------------------------------------------------------------------------
 // EPUB — three chapters, an SVG illustration, internal links and one remote
 // image that the viewer must refuse to fetch.
 // ---------------------------------------------------------------------------

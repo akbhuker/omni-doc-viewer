@@ -344,6 +344,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
         docx: overrides?.docx ?? options.docx,
         csv: overrides?.csv ?? options.csv,
         xlsx: overrides?.xlsx ?? options.xlsx,
+        tiff: overrides?.tiff ?? options.tiff,
         html: overrides?.html ?? options.html,
         code: overrides?.code ?? options.code,
         limits: overrides?.limits ?? options.limits,

@@ -121,6 +121,7 @@ describe('tiff in a real browser', () => {
 
   it('prints every page as an image, including the ones that were never shown', async () => {
     result = await open(Array.from({ length: 5 }, (_, i) => ({ width: 30, height: 20, fill: [i * 40, 0, 0] })))
+    await result.preparePrint!() // the pages are decoded in the worker, and getPrintHtml is synchronous
     const html = result.getPrintHtml!()
     const doc = new DOMParser().parseFromString(html, 'text/html')
     const imgs = Array.from(doc.querySelectorAll('img'))

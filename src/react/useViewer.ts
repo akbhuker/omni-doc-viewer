@@ -100,7 +100,7 @@ export function useViewer(input: UseViewerInput): {
   /** The source the viewer last loaded, and the content key of the `annotations` prop it was last given. */
   const appliedSource = useRef<unknown>(undefined)
   const appliedAnnotations = useRef<string | null>(null)
-  const key = tuningKey({ pdf: input.pdf, pptx: input.pptx, docx: input.docx, csv: input.csv, xlsx: input.xlsx, html: input.html, code: input.code, limits: input.limits })
+  const key = tuningKey({ pdf: input.pdf, pptx: input.pptx, docx: input.docx, csv: input.csv, xlsx: input.xlsx, tiff: input.tiff, html: input.html, code: input.code, limits: input.limits })
   // Inline label functions get a new identity every render: compare what they SAY, not what they are.
   const msgKey = messagesKey(input.messages)
   // Annotation options are compared by value too; a change reloads the document (the annotations stay).
@@ -142,14 +142,14 @@ export function useViewer(input: UseViewerInput): {
       createdFor.current = { pagination }
       controller.subscribe(setState)
     }
-    const { pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate, alt } = latest.current
+    const { pdf, pptx, docx, csv, xlsx, tiff, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate, alt } = latest.current
     // The `annotations` prop is the list for a document: handed over with the first load of each source (the viewer
     // clears its own list for a new source), not with a reload for other reasons, which keeps what the user did.
     appliedSource.current = source
     if (newSource) appliedAnnotations.current = annotationsKey(latest.current.annotations)
     controller
       .load(source, {
-        type, pdf, pptx, docx, csv, xlsx, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate, alt,
+        type, pdf, pptx, docx, csv, xlsx, tiff, html, code, limits, fetchOptions, theme, renderers, fallback, messages, annotate, alt,
         ...(newSource && latest.current.annotations !== undefined ? { annotations: latest.current.annotations } : {}),
       })
       .catch(() => {
