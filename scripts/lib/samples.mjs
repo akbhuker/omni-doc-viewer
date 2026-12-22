@@ -313,6 +313,136 @@ export function makeLinksPdf() {
 }
 
 /**
+ * A two-page fillable form (pdf-lib, a dev dependency) with one field of every kind the viewer supports.
+ * Page 1: `fullName` (text, required), `email` (text), `subscribe` (checkbox, checked), `plan` (radio: free /
+ * pro / team, "pro" selected), `comments` (multiline).
+ * Page 2: `country` (drop-down), `interests` (multi-select list), `agree` (checkbox), `reference` (read-only
+ * text), `hostile` (text whose value is HTML: it must be shown as text, never run).
+ */
+export async function makeFormPdf() {
+  const { PDFDocument, PDFHexString, StandardFonts, rgb } = await import('pdf-lib')
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const form = doc.getForm()
+  const label = (page, text, y) => page.drawText(text, { x: 50, y: y + 5, size: 12, font, color: rgb(0, 0, 0) })
+  const box = { x: 200, width: 220, height: 22, borderWidth: 1 }
+
+  const p1 = doc.addPage([612, 792])
+  p1.drawText('Form fixture, page 1', { x: 50, y: 740, size: 20, font })
+  label(p1, 'Full name', 690)
+  const fullName = form.createTextField('fullName')
+  fullName.enableRequired()
+  fullName.addToPage(p1, { ...box, y: 690 })
+  fullName.setFontSize(12)
+  label(p1, 'Email', 650)
+  const email = form.createTextField('email')
+  email.addToPage(p1, { ...box, y: 650 })
+  email.setFontSize(12)
+  label(p1, 'Subscribe', 610)
+  const subscribe = form.createCheckBox('subscribe')
+  subscribe.addToPage(p1, { x: 200, y: 610, width: 20, height: 20, borderWidth: 1 })
+  subscribe.check()
+  label(p1, 'Plan', 570)
+  const plan = form.createRadioGroup('plan')
+  plan.addOptionToPage('free', p1, { x: 200, y: 570, width: 20, height: 20, borderWidth: 1 })
+  plan.addOptionToPage('pro', p1, { x: 260, y: 570, width: 20, height: 20, borderWidth: 1 })
+  plan.addOptionToPage('team', p1, { x: 320, y: 570, width: 20, height: 20, borderWidth: 1 })
+  plan.select('pro')
+  label(p1, 'Comments', 480)
+  const comments = form.createTextField('comments')
+  comments.enableMultiline()
+  comments.addToPage(p1, { x: 200, y: 440, width: 300, height: 80, borderWidth: 1 })
+  comments.setFontSize(12)
+
+  // A NoRotate sticky note with an appearance (a red square): pdf.js draws it on a canvas of its own when forms are on.
+  const noteAppearance = doc.context.register(
+    doc.context.stream('1 0 0 rg 0 0 40 40 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 40, 40], Resources: {} }),
+  )
+  p1.node.addAnnot(
+    doc.context.register(
+      doc.context.obj({
+        Type: 'Annot',
+        Subtype: 'Text',
+        Rect: [500, 700, 540, 740],
+        F: 4 + 16, // print + no-rotate
+        Name: 'Note',
+        Contents: PDFHexString.fromText('Sticky note'),
+        AP: { N: noteAppearance },
+      }),
+    ),
+  )
+
+  const p2 = doc.addPage([612, 792])
+  p2.drawText('Form fixture, page 2', { x: 50, y: 740, size: 20, font })
+  label(p2, 'Country', 690)
+  const country = form.createDropdown('country')
+  country.addOptions(['Austria', 'Belgium', 'Chile'])
+  country.addToPage(p2, { ...box, y: 690 })
+  country.setFontSize(12)
+  label(p2, 'Interests', 600)
+  const interests = form.createOptionList('interests')
+  interests.addOptions(['Music', 'Sports', 'Travel'])
+  interests.enableMultiselect()
+  interests.addToPage(p2, { x: 200, y: 570, width: 160, height: 60, borderWidth: 1 })
+  interests.setFontSize(12)
+  label(p2, 'I agree', 530)
+  const agree = form.createCheckBox('agree')
+  agree.addToPage(p2, { x: 200, y: 530, width: 20, height: 20, borderWidth: 1 })
+  label(p2, 'Reference', 490)
+  const reference = form.createTextField('reference')
+  reference.setText('REF-001')
+  reference.enableReadOnly()
+  reference.addToPage(p2, { ...box, y: 490 })
+  reference.setFontSize(12)
+  label(p2, 'Note', 450)
+  const hostile = form.createTextField('hostile')
+  hostile.setText('<img src=x onerror="window.__odvPwned=1">')
+  hostile.addToPage(p2, { ...box, width: 300, y: 450 })
+  hostile.setFontSize(12)
+  label(p2, 'Prefix', 410)
+  const code = form.createDropdown('code')
+  code.addOptions(['AB', 'A'])
+  code.addToPage(p2, { ...box, y: 410 })
+  code.setFontSize(12)
+  label(p2, 'Size', 370)
+  const size = form.createDropdown('size')
+  size.addOptions(['S', 'M', 'L'])
+  size.addToPage(p2, { ...box, width: 90, y: 370 })
+  size.addToPage(p2, { ...box, x: 330, width: 90, y: 370 }) // a second widget of the same field
+  size.setFontSize(12)
+  return Buffer.from(await doc.save())
+}
+
+/**
+ * A one-page PDF whose only fields cannot be filled in by the viewer: a push button and a signature field. It must
+ * be drawn as an ordinary PDF (no forms mode).
+ */
+export async function makeNonFillablePdf() {
+  const { PDFDocument, PDFHexString, StandardFonts } = await import('pdf-lib')
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const form = doc.getForm()
+  const page = doc.addPage([612, 792])
+  page.drawText('Push button and signature only', { x: 50, y: 740, size: 18, font })
+  const go = form.createButton('go')
+  go.addToPage('Go', page, { x: 50, y: 680, width: 80, height: 28 })
+  const signature = doc.context.register(
+    doc.context.obj({
+      Type: 'Annot',
+      Subtype: 'Widget',
+      FT: 'Sig',
+      T: PDFHexString.fromText('signature'),
+      Rect: [50, 600, 250, 650],
+      F: 4,
+      P: page.ref,
+    }),
+  )
+  form.acroForm.addField(signature)
+  page.node.addAnnot(signature)
+  return Buffer.from(await doc.save())
+}
+
+/**
  * A five-page PDF with a nested outline (built with pdf-lib, a dev dependency):
  * explicit destinations with a y position, a named destination, a URL entry,
  * an entry whose named destination does not exist, and a plain "Fit" page.

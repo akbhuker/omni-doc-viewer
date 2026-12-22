@@ -1,6 +1,52 @@
 import { ensureStyles } from '../../styles'
 
 /**
+ * Fillable fields (the layer pdf.js builds with `renderForms`), trimmed from the same stylesheet and flattened.
+ * The look follows the viewer's theme tokens: the tint that marks a fillable box and the focus ring come from
+ * `--odv-accent-ring` / `--odv-accent`, a required field from `--odv-error`. A page stays white in every theme,
+ * so field text keeps the light colour scheme the layer is set to. Check boxes and radio buttons are drawn by
+ * pdf.js onto canvases of their own (one per state) that the layer places next to the input; the input itself is
+ * transparent and only decides which canvas shows. Rules with `:has()` are skipped by engines that lack it.
+ */
+const FIELDS = [
+  '.annotationLayer .textWidgetAnnotation :is(input,textarea)',
+  '.annotationLayer .choiceWidgetAnnotation select',
+  '.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) input',
+]
+const FIELD_RULES = `
+${FIELDS.join(',')}{background-color:var(--odv-accent-ring,rgba(59,130,246,.18));border:1px solid transparent;box-sizing:border-box;
+  font:calc(9px * var(--total-scale-factor)) sans-serif;height:100%;margin:0;vertical-align:top;width:100%;
+  -webkit-user-select:auto;user-select:auto}
+.annotationLayer .textWidgetAnnotation textarea{resize:none}
+.annotationLayer .choiceWidgetAnnotation select option{padding:0}
+.annotationLayer .buttonWidgetAnnotation.radioButton input{border-radius:50%}
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) input{-webkit-appearance:none;-moz-appearance:none;appearance:none}
+.annotationLayer .textWidgetAnnotation :is(input,textarea):required,.annotationLayer .choiceWidgetAnnotation select:required,
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) input:required{outline:1.5px solid var(--odv-error,#b00020)}
+.annotationLayer .textWidgetAnnotation :is(input,textarea)[disabled],.annotationLayer .choiceWidgetAnnotation select[disabled],
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) input[disabled]{background:none;cursor:not-allowed}
+.annotationLayer .textWidgetAnnotation :is(input,textarea):hover,.annotationLayer .choiceWidgetAnnotation select:hover,
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) input:hover{border-color:var(--odv-accent,#3b82f6)}
+.annotationLayer .textWidgetAnnotation :is(input,textarea)[disabled]:hover,.annotationLayer .choiceWidgetAnnotation select[disabled]:hover,
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) input[disabled]:hover{border-color:transparent}
+${FIELDS.map((f) => `${f}:focus-visible`).join(',')}{background-color:transparent;border-color:var(--odv-accent,#3b82f6);
+  border-radius:2px;outline:2px solid var(--odv-accent,#3b82f6);outline-offset:1px;box-shadow:0 0 0 4px var(--odv-accent-ring,rgba(59,130,246,.18))}
+.annotationLayer .hasOwnCanvas:not(.sandboxModified) :is(input,textarea){display:none}
+.annotationLayer .annotationContent{position:absolute;width:100%;height:100%;pointer-events:none}
+.annotationLayer .odvOwnCanvas{pointer-events:none}
+.annotationLayer[data-main-rotation="90"] .norotate{transform:rotate(270deg) translateX(-100%)}
+.annotationLayer[data-main-rotation="180"] .norotate{transform:rotate(180deg) translate(-100%,-100%)}
+.annotationLayer[data-main-rotation="270"] .norotate{transform:rotate(90deg) translateY(-100%)}
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) [data-canvas-name="checked"]:has(~ input:not(:checked)){display:none}
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) [data-canvas-name="unchecked"]:has(~ input:checked){display:none}
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton):has([data-canvas-name="checked"]) input:checked,
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton):has([data-canvas-name="unchecked"]) input:not(:checked){background-color:transparent}
+.annotationLayer .textWidgetAnnotation input.comb{--comb-width:0px;--comb-letter-spacing:calc(var(--comb-width) - 1ch);
+  font-family:monospace;letter-spacing:var(--comb-letter-spacing);overflow-x:hidden;padding:0;
+  text-indent:calc(var(--comb-offset,0) * var(--comb-width) + var(--comb-letter-spacing) / 2)}
+`
+
+/**
  * pdf.js layer styles, trimmed from `pdfjs-dist/web/pdf_viewer.css` (v6) and
  * flattened (no CSS nesting) for broader browser support. Injected once so
  * consumers don't have to import a stylesheet from the package.
@@ -43,7 +89,7 @@ export const PDF_LAYER_CSS = `
 .textLayer[data-main-rotation="90"],.annotationLayer[data-main-rotation="90"]{transform:rotate(90deg) translateY(-100%)}
 .textLayer[data-main-rotation="180"],.annotationLayer[data-main-rotation="180"]{transform:rotate(180deg) translate(-100%,-100%)}
 .textLayer[data-main-rotation="270"],.annotationLayer[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
-`
+${FIELD_RULES}`
 
 export function injectPdfLayerStyles(): void {
   ensureStyles('odv-pdf-layer-styles', PDF_LAYER_CSS)

@@ -18,7 +18,7 @@ import type {
 } from './types'
 
 const IDLE_SEARCH = { query: '', status: 'idle', total: 0, current: 0, caseSensitive: false, wholeWord: false } as const
-const NO_CAPABILITIES = { paged: false, zoom: false, print: false, rotate: false, search: false, thumbnails: false, outline: false, rescale: false } as const
+const NO_CAPABILITIES = { paged: false, zoom: false, print: false, rotate: false, search: false, thumbnails: false, outline: false, rescale: false, forms: false } as const
 /** Stage padding (px per side pair) subtracted when fitting to the scroller. */
 const STAGE_PADDING = 36
 const NO_ZOOM_TYPES = new Set(['video', 'audio', 'html'])
@@ -47,6 +47,12 @@ function findScrollParent(el: HTMLElement): HTMLElement | null {
     p = p.parentElement
   }
   return null
+}
+
+/** True for a form field or editable element, where plain keys are for typing. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  return !!el && (el.isContentEditable === true || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))
 }
 
 function normalizeRotation(deg: number): Rotation {
@@ -302,6 +308,9 @@ export function createViewer(options: ViewerOptions): ViewerController {
         onWarning: options.onWarning,
         onNavigate: (page) => goToPage(page),
         theme: overrides?.theme ?? options.theme,
+        onFormChange: (values) => {
+          if (!controller.signal.aborted && !destroyed) options.onFormChange?.(values)
+        },
         styleNonce: options.styleNonce,
         messages: resolveMessages(options.messages, overrides?.messages),
       })
@@ -327,6 +336,7 @@ export function createViewer(options: ViewerOptions): ViewerController {
           thumbnails: !!r.thumbnails || pages.length > 1,
           outline: !!r.outline,
           rescale: typeof r.setScale === 'function',
+          forms: typeof r.getFormFields === 'function',
         },
       })
       applyVisibility()
@@ -514,7 +524,8 @@ export function createViewer(options: ViewerOptions): ViewerController {
       if (pointers.size === 2) {
         pinchStart = { distance: distance(), zoom: state().zoom }
         swipeStart = undefined
-      } else if (pointers.size === 1 && e.pointerType !== 'mouse') {
+      } else if (pointers.size === 1 && e.pointerType !== 'mouse' && !isTypingTarget(e.target)) {
+        // (not in a form field: a drag there selects its text)
         swipeStart = { x: e.clientX, y: e.clientY, id: e.pointerId }
       }
     }
@@ -717,9 +728,10 @@ export function createViewer(options: ViewerOptions): ViewerController {
     goToOutlineItem,
 
     print() {
-      const run = (bytes: Uint8Array | undefined = result?.bytes): void =>
+      const printing = result
+      const run = (bytes?: Uint8Array): void =>
         printDocument({
-          bytes,
+          bytes: bytes ?? result?.bytes,
           source: lastSource,
           filename: result?.filename,
           type: state().type,
@@ -733,14 +745,24 @@ export function createViewer(options: ViewerOptions): ViewerController {
           signal: abort?.signal,
           onWarning: options.onWarning,
         })
+      // A PDF form the reader filled in is printed from the filled PDF. (With a watermark the pages are printed as
+      // images, which already show the entered values, so the bytes are not needed.)
+      const filled = printing?.hasFormChanges?.() && printing.getFilledBytes && !watermark.resolved()
       // Most renderers know their print markup at once; one with data still on its way (a big sheet) says when it is complete.
-      const printing = result
-      if (printing?.preparePrint) {
-        void printing.preparePrint().then(
-          () => {
-            if (result === printing) run()
+      const ready = printing?.preparePrint ? printing.preparePrint() : Promise.resolve()
+      if (filled || printing?.preparePrint) {
+        void Promise.all([ready, filled ? printing!.getFilledBytes!() : undefined]).then(
+          ([, bytes]) => {
+            if (result === printing && !destroyed) run(bytes)
           },
-          () => undefined,
+          (err) => {
+            if (!filled || result !== printing) return
+            options.onWarning?.({
+              code: 'pdf/forms-save-failed',
+              format: 'pdf',
+              message: `Could not save the filled form for printing: ${err instanceof Error ? err.message : String(err)}`,
+            })
+          },
         )
       } else if (printing && !printing.bytes && printing.getBytes && state().type === 'pdf' && !watermark.resolved()) {
         // A PDF read in pieces: the print frame needs the whole file as a same-origin Blob, so fetch what is missing.
@@ -758,30 +780,66 @@ export function createViewer(options: ViewerOptions): ViewerController {
       } else run()
     },
     download(filename) {
+      const saving = result
       const input = {
-        bytes: result?.bytes,
+        bytes: saving?.bytes,
         source: lastSource,
-        filename: filename ?? result?.filename,
+        filename: filename ?? saving?.filename,
         type: state().type,
       }
-      const held = result
-      if (held && !held.bytes && held.getBytes && !canLinkToSource(lastSource, lastOverrides?.fetchOptions ?? options.fetchOptions)) {
+      if (saving?.hasFormChanges?.() && saving.getFilledBytes) {
+        // Never fall back to the unfilled file: the reader would lose what they typed without knowing.
+        void saving.getFilledBytes().then(
+          (bytes) => {
+            if (result === saving && !destroyed) downloadDocument({ ...input, bytes })
+          },
+          (err) => {
+            if (result !== saving) return
+            options.onWarning?.({
+              code: 'pdf/forms-save-failed',
+              format: 'pdf',
+              message: `Could not save the filled form: ${err instanceof Error ? err.message : String(err)}`,
+            })
+          },
+        )
+        return
+      }
+      if (saving && !saving.bytes && saving.getBytes && !canLinkToSource(lastSource, lastOverrides?.fetchOptions ?? options.fetchOptions)) {
         // A document read in pieces, behind a cross-origin or authenticated URL: a link would not work, so fetch the
         // rest and offer it as a Blob.
-        void held.getBytes().then(
+        void saving.getBytes().then(
           (bytes) => {
-            if (result === held) downloadDocument({ ...input, bytes })
+            if (result === saving) downloadDocument({ ...input, bytes })
           },
           (err: unknown) =>
             options.onWarning?.({
               code: 'download/fetch-failed',
-              format: held.type,
+              format: saving.type,
               message: `The document could not be fetched in full, so it was not downloaded: ${err instanceof Error ? err.message : String(err)}`,
             }),
         )
         return
       }
       downloadDocument(input)
+    },
+
+    async getFormFields() {
+      return (await result?.getFormFields?.()) ?? []
+    },
+    async getFormValues() {
+      return (await result?.getFormValues?.()) ?? {}
+    },
+    async setFormValues(values) {
+      await result?.setFormValues?.(values)
+    },
+    async getFilledBytes() {
+      const r = result
+      if (!r) throw new Error('No document is loaded.')
+      if (r.getFilledBytes) return r.getFilledBytes()
+      if (r.bytes) return r.bytes.slice()
+      // A PDF read in pieces keeps no copy in memory: fetch the whole file.
+      if (r.getBytes) return (await r.getBytes()).slice()
+      throw new Error('This document has no bytes to save.')
     },
 
     getText,
@@ -801,6 +859,8 @@ export function createViewer(options: ViewerOptions): ViewerController {
       }
       // Alt+←/→ is browser history; never steal it.
       if (e.altKey) return false
+      // Arrow, Page and Home/End keys inside a form field are for editing it.
+      if (isTypingTarget(e.target)) return false
       const total = state().pageCount
       let handled = true
       if (e.key === 'ArrowRight' || e.key === 'PageDown') goToPage(state().page + 1)

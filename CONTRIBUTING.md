@@ -78,6 +78,7 @@ omni-doc-viewer/
 │  │  ├─ table/                #   the grid shared by spreadsheets and CSV: windowed rows, selection, copy, search
 │  │  └─ renderers/            #   one module per format, each lazy-loaded
 │  │     ├─ pdf.ts             #     pdf.js — canvas + text layer, virtualized (pdf/range.ts feeds it a URL PDF in pieces)
+│  │     │                     #     (pdf/forms.ts: form field model, pdf/form-session.ts: values, saving, onFormChange)
 │  │     ├─ docx.ts            #     docx-preview
 │  │     ├─ xlsx/              #     SheetJS (@e965/xlsx): sheets and tabs (index.ts), cell fills (style.ts),
 │  │     │                     #     fonts / alignment / wrap from xl/styles.xml + each cell's `s` index (cellstyle.ts),
@@ -110,6 +111,7 @@ Key ideas:
 - **Everything runs in the browser.** No server, no uploads. Don't add code that needs one.
 - **Engines are lazy.** Each renderer does `await import('engine')` so consumers only ship what they use. Keep it that way.
 - **Core first, React second.** Put logic in `src/core` and keep `src/react` a thin wrapper, so Vue/Svelte/vanilla users get the same features.
+- **Form values live in pdf.js, not in the page.** A fillable PDF's inputs are built by pdf.js's `AnnotationLayer` (`renderForms: true`); what the reader types goes into pdf.js's `annotationStorage` (a map from a widget's id to `{ value }`), and every time a page is drawn again (scrolled away and back, zoomed, rotated) the layer reads it from there. So never keep a value only in an `<input>`, and never put one into markup: set `value` / `textContent` / attributes. `src/core/renderers/pdf/forms.ts` turns widgets and that storage into `getFormFields()` / `getFormValues()` and writes `setFormValues()` back; it has no DOM, so it is tested in plain Node (`test/unit/pdf-forms.test.ts`). The real thing, with typing, scrolling away and saving, is tested against the generated `test/fixtures/generated/form.pdf` (`pnpm fixtures`; built with pdf-lib in `scripts/lib/samples.mjs`, `makeFormPdf()`) in `test/browser/pdf.forms.test.ts`. Three pdf.js details that are easy to trip over, each covered by a test: a text field with text in the file's appearance is shown from that text, not from the storage, unless `textContent` is cleared first (an edit would be lost on the next draw); a choice field must be stored as an array (a string selects every option it contains, so `form-session.ts` rewrites the strings pdf.js writes and copies a pick to a field's other widgets); an annotation with its own canvas (NoRotate notes and stamps) needs an element in the layer to be placed, which `keepOwnCanvasOnly()` in `index.ts` reduces to the bare canvas; a radio group cannot be saved as "none selected", so `setFormValues()` refuses `null` for one; and check boxes and radio buttons are drawn onto canvases of their own that need the `annotationCanvasMap` passed to both `page.render()` and the layer. PDF JavaScript stays off (`enableScripting: false`) on purpose.
 - **Fail loudly, not silently.** A renderer that can't render must throw a `RenderError` with a `code`; a problem it worked around goes through `warn()` (→ `onWarning`).
 
 ---
@@ -203,6 +205,7 @@ git checkout -b fix/pptx-zero-slides     # or feat/…, docs/…, refactor/…, 
 | add an option to `renderDocument()` / `<DocViewer>` | `src/core/types.ts` (types) → renderer → `src/react/DocViewer.tsx` (prop) → README |
 | change the toolbar | `src/react/Toolbar.tsx`, styles in `src/react/styles.ts` |
 | change download/print | `src/core/viewer/download.ts`, `src/core/viewer/print.ts` |
+| change fillable PDF forms | which values a field has and how `setFormValues()` writes them: `src/core/renderers/pdf/forms.ts` (pure, tested in `test/unit/pdf-forms.test.ts`); reading the fields, `onFormChange` and saving: `src/core/renderers/pdf/form-session.ts`; how the page draws them: the annotation layer in `src/core/renderers/pdf/index.ts` and the input styles in `css.ts`; which bytes download/print use: `src/core/viewer/controller.ts` |
 | change the outline (table of contents) sidebar | the tree in `src/core/viewer/outline.ts`; what each format lists in `src/core/renderers/pdf/outline.ts`, `docx-outline.ts`, `pptx/titles.ts` and (Markdown) `markdown.ts`; shared helper `src/core/outline.ts` |
 
 ### Write a test first

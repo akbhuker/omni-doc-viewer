@@ -1,9 +1,10 @@
-import { RenderError, type PdfPasswordReason, type Renderer } from '../../types'
+import { RenderError, type PdfFormValue, type PdfPasswordReason, type Renderer } from '../../types'
 import { resolveMessages } from '../../messages'
 import { confine } from '../../contain'
 import { resolveRangeLoading } from '../../range'
 import { joinPages, pdfItemsText } from '../../text-extract'
 import { injectPdfLayerStyles } from './css'
+import { createFormSession, nameFormInputs, type FormSession } from './form-session'
 import { createLinkService } from './links'
 import { createPdfOutlineProvider } from './outline'
 import { createPdfSearchProvider } from './search'
@@ -101,6 +102,9 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
     standardFontDataUrl: tuning.standardFontDataUrl ?? assets?.standardFontDataUrl,
     wasmUrl: tuning.wasmUrl ?? assets?.wasmUrl,
     iccUrl: tuning.iccUrl ?? assets?.iccUrl,
+    // Forms are filled in by hand: no PDF JavaScript runs (the sandbox is not loaded) and XFA forms are not drawn.
+    enableScripting: false,
+    enableXfa: false,
   })
 
   if (typeof password === 'function') {
@@ -148,6 +152,33 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
     void loadingTask.destroy?.()
     throw new DOMException('Aborted', 'AbortError')
   }
+
+  // Fillable fields: only a PDF that really has fields the reader can fill in takes the forms path (a file whose
+  // only fields are signatures or push buttons does not). Any other document is drawn exactly as before (links
+  // only, the page canvas shows every annotation). The lookup runs alongside the page setup below and is awaited
+  // just before the first page is drawn, so it does not delay the first paint.
+  const FILLABLE = new Set(['text', 'checkbox', 'radiobutton', 'combobox', 'listbox'])
+  const fieldObjectsRead: Promise<Map<string, any[]> | null> =
+    tuning.forms !== false && typeof pdfjs.AnnotationLayer === 'function'
+      ? Promise.resolve()
+          .then(() => pdf.getFieldObjects())
+          .then(
+            (found: unknown) => {
+              if (!(found instanceof Map)) return null
+              for (const list of found.values()) if (list.some((f: any) => FILLABLE.has(f?.type))) return found as Map<string, any[]>
+              return null
+            },
+            () => null, // A form that cannot be read stays a static page.
+          )
+      : Promise.resolve(null)
+  let fieldObjects: Map<string, any[]> | null = null
+  let formsOn = false
+  /** Warn once when a page's form layer could not be built (that page is then drawn without inputs). */
+  let formsLayerWarned = false
+  /** pdf.js `AnnotationMode` values (read only when there is a form, so a build without the export is unaffected). */
+  const annotationMode = (name: 'ENABLE_FORMS' | 'ENABLE_STORAGE'): number =>
+    pdfjs.AnnotationMode?.[name] ?? (name === 'ENABLE_FORMS' ? 2 : 3)
+  let forms: FormSession | undefined
 
   // The outline is cheap (one worker round-trip); fetch it alongside page setup.
   const outlineNodes: Promise<any[] | null> = Promise.resolve()
@@ -359,10 +390,14 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
       if (!ctx) return
       frame.appendChild(canvas)
 
+      // With forms, the fields are real inputs (see below), so the canvas leaves them out; pdf.js hands the
+      // drawing of check boxes and radio buttons over to canvases of their own, which the layer places.
+      const annotationCanvasMap = formsOn ? new Map<string, unknown>() : null
       await page.render({
         canvasContext: ctx,
         viewport,
         transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+        ...(formsOn ? { annotationMode: annotationMode('ENABLE_FORMS'), annotationCanvasMap } : {}),
       }).promise
       if (stale()) return
 
@@ -384,28 +419,47 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
         if (stale()) return
       }
 
-      if (wantLinks && typeof pdfjs.AnnotationLayer === 'function') {
+      if ((wantLinks || formsOn) && typeof pdfjs.AnnotationLayer === 'function') {
+        let all: any[] = []
         try {
-          const annotations = (await page.getAnnotations({ intent: 'display' })).filter(
-            (a: any) => a?.subtype === 'Link',
+          all = await page.getAnnotations({ intent: 'display' })
+        } catch {
+          /* Links and fields are an enhancement. */
+        }
+        if (stale()) return
+
+        /** Build the annotation layer; with `withForms`, fields are inputs. Removes its element again if it throws. */
+        const buildLayer = async (withForms: boolean): Promise<void> => {
+          const annotations = all.filter(
+            (a: any) =>
+              (wantLinks && a?.subtype === 'Link') || (withForms && (a?.subtype === 'Widget' || drawsOwnCanvas(a))),
           )
-          if (stale()) return
-          if (annotations.length > 0) {
-            const div = document.createElement('div')
-            div.className = 'annotationLayer'
-            frame.appendChild(div)
+          if (annotations.length === 0) return
+          if (withForms) {
+            for (const a of annotations) {
+              // Without scripting there is nothing to format a value, so a text field shows what is stored:
+              // pdf.js would otherwise show the text painted in the file's appearance, even after an edit.
+              if (a.subtype === 'Widget') a.textContent = null
+              // No note popup for an annotation that only keeps its own canvas (see `drawsOwnCanvas`).
+              else if (drawsOwnCanvas(a)) a.contentsObj = a.richText = null
+            }
+          }
+          const div = document.createElement('div')
+          div.className = 'annotationLayer'
+          frame.appendChild(div)
+          try {
             const layerViewport = viewport.clone({ dontFlip: true })
             const layer = new pdfjs.AnnotationLayer({
               div,
               page,
               viewport: layerViewport,
               accessibilityManager: null,
-              annotationCanvasMap: null,
+              annotationCanvasMap: withForms ? annotationCanvasMap : null,
               annotationEditorUIManager: null,
               structTreeLayer: null,
               commentManager: null,
               linkService,
-              annotationStorage: null,
+              annotationStorage: withForms ? pdf.annotationStorage : null,
             })
             await layer.render({
               annotations,
@@ -413,12 +467,50 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
               page,
               viewport: layerViewport,
               linkService,
-              renderForms: false,
+              renderForms: withForms,
+              enableScripting: false,
+              hasJSActions: false,
+              fieldObjects: withForms ? (fieldObjects ?? undefined) : undefined,
               imageResourcesPath: '',
             })
+            if (withForms) {
+              nameFormInputs(div, annotations)
+              keepOwnCanvasOnly(div, annotations)
+            }
+          } catch (err) {
+            div.remove()
+            throw err
           }
+        }
+
+        try {
+          await buildLayer(formsOn)
         } catch {
-          /* Links are an enhancement. */
+          if (formsOn && !stale()) {
+            // The fields could not be built: draw this page as a static one (the file's own look, no inputs).
+            if (!formsLayerWarned) {
+              formsLayerWarned = true
+              warn({
+                code: 'pdf/forms-layer-failed',
+                format: 'pdf',
+                message: 'The form fields of a PDF page could not be built; the page is shown without editable fields.',
+              })
+            }
+            try {
+              ctx.save()
+              ctx.setTransform(1, 0, 0, 1, 0, 0)
+              ctx.clearRect(0, 0, canvas.width, canvas.height)
+              ctx.restore()
+              await page.render({
+                canvasContext: ctx,
+                viewport,
+                transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+              }).promise
+              if (!stale()) await buildLayer(false)
+            } catch {
+              /* Links are an enhancement. */
+            }
+          }
         }
         if (stale()) return
       }
@@ -484,6 +576,13 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
     await Promise.all(targets.map((i) => renderPage(i)))
   }
 
+  fieldObjects = await fieldObjectsRead
+  formsOn = fieldObjects !== null
+  if (signal?.aborted || destroyed) {
+    void loadingTask.destroy?.()
+    throw new DOMException('Aborted', 'AbortError')
+  }
+
   // Lazily render pages near the viewport. Root is the nearest scrollable
   // ancestor (the paginated stage, or the page itself in plain mode).
   let io: IntersectionObserver | undefined
@@ -544,6 +643,18 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
     signal,
   })
 
+  if (formsOn) {
+    forms = createFormSession({
+      pdf,
+      bytes,
+      wholeBytes: rangeTransport ? async () => (await pdf.getData()) as Uint8Array : undefined,
+      fieldObjects: fieldObjects!,
+      root: wrapper,
+      onChange: options.onFormChange,
+      redraw: rerenderAll,
+    })
+  }
+
   const outlineRoots = await outlineNodes
   const outline = outlineRoots
     ? createPdfOutlineProvider({ pdf, nodes: outlineRoots, pages, rotation: () => rotation })
@@ -569,6 +680,13 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
       await rerenderAll()
     },
     onPageRendered,
+    ...(forms && {
+      getFormFields: () => forms!.fields(),
+      getFormValues: () => forms!.values(),
+      setFormValues: (values: Record<string, PdfFormValue>) => forms!.set(values),
+      getFilledBytes: () => forms!.save(),
+      hasFormChanges: () => forms!.changed(),
+    }),
     /** Text straight from pdf.js, so unrendered (virtualized) pages work too. */
     async getText(page, signal) {
       const read = async (n: number): Promise<string> => {
@@ -602,7 +720,12 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
         if (!ctx) throw new Error('Canvas 2D is not available.')
         ctx.fillStyle = '#fff' // JPEG has no alpha
         ctx.fillRect(0, 0, canvas.width, canvas.height)
-        await p.render({ canvasContext: ctx, viewport }).promise
+        // With forms, the printout shows the values the reader entered (the storage), not the file's own.
+        await p.render({
+          canvasContext: ctx,
+          viewport,
+          ...(formsOn ? { annotationMode: annotationMode('ENABLE_STORAGE') } : {}),
+        }).promise
         if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
         const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
         canvas.width = canvas.height = 0 // free the backing store now
@@ -621,6 +744,7 @@ export const render: Renderer = async ({ container, bytes, range, options, signa
         io?.disconnect()
         states.forEach((st) => st.resize?.disconnect())
         renderedListeners.clear()
+        forms?.destroy()
         thumbnails.destroy?.()
         // v6: the loading task owns the document; destroying it frees the worker side.
         void loadingTask.destroy?.()
@@ -660,6 +784,29 @@ function mapLoadError(err: unknown): Error {
     })
   }
   return err instanceof Error ? err : new Error(String(err))
+}
+
+/**
+ * An annotation pdf.js draws onto a canvas of its own when forms are on (the NoRotate flag: Acrobat sticky notes, stamps,
+ * ink, free text). Without a layer element to place it in, that canvas would be dropped and the annotation would vanish.
+ */
+function drawsOwnCanvas(a: any): boolean {
+  return !!a?.hasOwnCanvas && !a.noHTML && a.subtype !== 'Widget' && a.subtype !== 'Link' && a.subtype !== 'Popup'
+}
+
+/**
+ * Such an annotation is only there to carry its canvas: drop what pdf.js's element adds next to it (an icon image, a
+ * popup trigger, shapes) so the page looks as it did before forms, and let clicks through to the page.
+ */
+function keepOwnCanvasOnly(layer: HTMLElement, annotations: readonly any[]): void {
+  for (const a of annotations) {
+    if (!drawsOwnCanvas(a)) continue
+    const section = layer.querySelector<HTMLElement>(`[data-annotation-id="${a.id}"]`)
+    if (!section) continue
+    for (const child of Array.from(section.children)) if (child.nodeName !== 'CANVAS') child.remove()
+    section.classList.add('odvOwnCanvas')
+    section.removeAttribute('tabindex') // pdf.js makes the note a tab stop; it is only a picture here
+  }
 }
 
 /** Nearest scrollable ancestor, or null (the viewport) if none. */
