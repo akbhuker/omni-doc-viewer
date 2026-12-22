@@ -28,6 +28,7 @@ import { DocViewer } from 'omni-doc-viewer/react'
   - [React](#react)
   - [Without a framework](#without-a-framework)
 - [Loading a document](#loading-a-document)
+  - [Big PDFs from a URL (range loading)](#big-pdfs-from-a-url-range-loading)
 - [React component (DocViewer)](#react-component-docviewer)
   - [Props](#props)
   - [Page navigation (pagination)](#page-navigation-pagination)
@@ -92,6 +93,7 @@ Most "free" document viewers force a bad trade-off. They either:
 - **100% client-side** — no server, no Office iframe, no public URL, no API keys. Works offline.
 - **Automatic format detection** — by file extension *and* by magic bytes, so it works even with no filename.
 - **Selectable, searchable PDFs** — a real text layer means copy/paste and screen readers work, and the built-in **find bar** searches every page (even ones not rendered yet) with highlights. Password-protected PDFs, CJK fonts and a self-healing worker setup are handled.
+- **Big PDFs open fast from a URL** — a PDF behind a URL is read in pieces (HTTP `Range`): page 1 shows after the first few hundred kilobytes and the rest is fetched only as you scroll, search or open thumbnails, instead of waiting for the whole file. A server that can't do ranges just gets a normal download ([details](#big-pdfs-from-a-url-range-loading)).
 - **Virtualized rendering** — large PDFs only rasterize the pages near the viewport (with a memory cap), so a 500-page file stays fast and memory-light. Page sizes are read lazily, so first paint doesn't wait for every page.
 - **Large Word and PowerPoint files** — the Word and PowerPoint engines build every page up front, so the browser is told to skip layout and paint of pages and slides that are far from the viewport (`content-visibility`); search, `getText()`, thumbnails, the outline and printing still cover every page ([details](#large-word-and-powerpoint-files)).
 - **Crisp zoom & rotation** — zooming re-rasterizes PDF pages at the new scale after a short debounce (instant CSS zoom first, then sharp pixels); rotation is native for PDFs.
@@ -239,7 +241,7 @@ type DocSource =
 
 | Source | How it's handled | Detection hints |
 |---|---|---|
-| `string` (URL) | `fetch`ed with your [`fetchOptions`](#authenticated-urls-fetchoptions) and [progress](#download-progress-onprogress) | URL path filename, `Content-Type`, `Content-Disposition` |
+| `string` (URL) | `fetch`ed with your [`fetchOptions`](#authenticated-urls-fetchoptions) and [progress](#download-progress-onprogress); a PDF is read [in pieces](#big-pdfs-from-a-url-range-loading) when the server allows it | URL path filename, `Content-Type`, `Content-Disposition` |
 | `string` (`data:` URL) | decoded locally — never fetched | media type |
 | `File` | read via `arrayBuffer()` | `file.name`, `file.type` |
 | `Blob` | read via `arrayBuffer()` | `blob.type` |
@@ -287,6 +289,57 @@ The library always manages the `AbortSignal` itself (so cancellation keeps worki
 ```
 
 `total` comes from `Content-Length` and is `undefined` when the server doesn't send it or compresses the body (`Content-Encoding`). Local sources (`File`, bytes, `data:`) report a single `(size, size)` call. The default loading indicator shows a percentage when the total is known.
+
+For a PDF [read in pieces](#big-pdfs-from-a-url-range-loading), `loaded` is the number of bytes **actually fetched** so far and `total` the size of the whole file, so the numbers stay small until the reader scrolls: they keep being reported after the document has opened, each time another part of the file arrives.
+
+### Big PDFs from a URL (range loading)
+
+A PDF is often the one big file in a page: a 100 MB scan used to mean 100 MB of downloading before page 1 appeared. Now, when `source` is a **URL string** and the file is a PDF, the viewer asks the server for only the parts pdf.js needs:
+
+1. The first request is `GET` with `Range: bytes=0-262143` (your [`fetchOptions`](#authenticated-urls-fetchoptions), headers and abort signal included). One request: there is no separate `HEAD`.
+2. If the server answers **`206 Partial Content`** with a `Content-Range` (`bytes 0-262143/94388853`), the first 256 KiB and the total size are known. If the file is a PDF, the viewer opens it from there: pdf.js asks for the index at the end of the file, then for the pages being looked at, and each ask becomes one more `Range` request (at most six at a time). Nothing else is downloaded: scrolling to page 40 fetches page 40, and search, `getText()`, thumbnails and the outline fetch what *they* need.
+3. If the server answers **`200`** (it ignores `Range`), that same response is read to the end, exactly as before: still one request, with progress. If the file is **not a PDF**, or the answer can't be trusted (no readable `Content-Range`, a `Content-Encoding`, a body of the wrong length), it is downloaded in full as before, which costs one extra request.
+
+Small PDFs (smaller than the first piece) are one request and a normal document. `File`, `Blob`, bytes, `Response`, `{ base64 }` and `data:` sources are already in memory and never use this.
+
+```tsx
+<DocViewer source="https://cdn.example.com/big-report.pdf" />                       // on by default
+
+<DocViewer source={url} pdf={{ rangeLoading: false }} />                            // always download the whole file first
+<DocViewer source={url} pdf={{ rangeLoading: { chunkSize: 1024 * 1024 } }} />       // 1 MiB first request and request unit
+<DocViewer source={url} pdf={{ rangeLoading: { autoFetch: true } }} />              // open early, but keep downloading the rest in the background
+```
+
+| Option (`pdf.rangeLoading`) | Default | Meaning |
+|---|---|---|
+| `true` / `false` | `true` | `false` always downloads the whole file before showing anything. |
+| `chunkSize` | `262144` (256 KiB) | Size of the first request and the unit every later request is rounded to (kept between 16 KiB and 16 MiB). Larger means fewer round trips on a slow-to-answer server and more bytes per page; smaller the opposite. |
+| `autoFetch` | `false` | After the document has opened, also download the rest of the file in the background so later pages are instant. |
+
+**What your server needs.** `Accept-Ranges: bytes` support, which means answering a `Range` request with `206` and a `Content-Range` header. Almost every static server, S3, GCS, Azure Blob and CDN does by default. Compression must be off for PDFs (`Content-Encoding` makes byte positions meaningless): PDFs are already compressed, so most servers leave them alone.
+
+**Cross-origin URLs (CORS).** A browser only lets a page read `Content-Range` from another origin if the server lists it in `Access-Control-Expose-Headers`. Without it the viewer cannot learn the size, quietly downloads the whole file like it always did, and nothing breaks, but you lose the speed-up (and pay one wasted 256 KiB request). To get it, send these from the server that hosts the PDFs:
+
+```
+Access-Control-Allow-Origin: https://your-app.example
+Access-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length
+```
+
+A `Range` request with no other custom header needs no CORS preflight; adding headers through `fetchOptions` (such as `Authorization`) does, as for any request, so also allow them in `Access-Control-Allow-Headers`.
+
+**What changes for you**
+
+- `RenderResult.bytes` is **not set** while a PDF is read in pieces: the viewer holds only the parts it has fetched. For the whole file use `await (view.bytes ?? view.getBytes?.())`: `getBytes()` fetches whatever is still missing (not the parts already in) and resolves the complete file.
+- **`download()`** (and the toolbar button) links straight to the URL when it is on your own origin and needs no `fetchOptions`; the browser then streams it to disk and the page never holds it. For a cross-origin or authenticated URL it fetches the file with `getBytes()` and downloads a Blob (a link to another origin ignores the filename and navigates away).
+- **`print()`** needs the whole file, because the print frame must be same-origin, so it fetches what is missing first (a large PDF takes a moment before the print dialog opens; a [watermarked](#watermark) print is made from page images and doesn't). If the file can't be fetched, `onWarning` gets `print/fetch-failed` (or `download/fetch-failed`).
+- Search, `getText()`, thumbnails, the outline, links, rotation and zoom are unchanged: they go through pdf.js, which fetches what each needs. Searching a whole big document fetches the text of every page, which is much of the file for a text-heavy PDF.
+- A custom renderer you register for `'pdf'` always gets the whole file in `bytes`, as before.
+
+**When the server misbehaves.** Every piece is checked: it must be a `206` for exactly the bytes asked for, from a file of the size first reported (and the same `ETag`, where the browser shows it), with a body of exactly that length. Anything else (a server that stops honouring `Range`, a wrong `Content-Range`, a short or long body, a file that changes while it is read) is an error, never a half-drawn page: while the document is opening, `renderDocument` rejects (the viewer shows its error state); once it is open, `onWarning` gets `pdf/range-failed` and the document is closed rather than left waiting for data that will not come. A failed piece is tried once more first if it may be temporary (network error, 5xx, 429). A server that *consistently* reports a smaller size than the real one looks like a truncated file; pdf.js then fails to find the file's index and reports `PDF_INVALID` or rebuilds it, which fetches the whole file.
+
+Cancelling works as everywhere else: `destroy()`, loading another document or aborting your `signal` closes every transfer that is still running.
+
+> **Measured** on a 94 MB, 40-page PDF (index at the end, one 2.4 MB image per page) from a local server: page 1 drawn after about **0.4 s and 7 MB** against about 0.65 s and the whole 94 MB for a full download. With a connection of 80 MB/s and 30 ms latency it is about **0.5–0.6 s against 1.7–2.0 s**, and at 10 MB/s about **0.8–1.0 s against 10 s**, in Chromium, Firefox and WebKit alike. The 7 MB is page 1 plus the pages the viewer renders ahead; a first page that is light and sits at the front of the file needs far less. A *linearized* ("fast web view") PDF is the best case; a file whose index is at the end (most are) costs one extra round trip for it.
 
 ---
 
@@ -346,7 +399,7 @@ import { DocViewer, type DocViewerProps, type ViewMode } from 'omni-doc-viewer/r
 Set `pagination` to turn the plain viewer into a full reading experience. The toolbar gives you:
 
 - **Prev / next** and a **page number input** you can type into (`n / total`) to jump.
-- **Zoom** (−, %, +), **fit-width**, **fit-page**, **download** (original bytes), and **print**.
+- **Zoom** (−, %, +), **fit-width**, **fit-page**, **download** (the original file), and **print**.
 - **Fullscreen** — the whole viewer (toolbar included) fills the screen. The button only appears where the browser supports element fullscreen (not on iPhone Safari).
 - A **paged ⇄ continuous** toggle (one page at a time, or a vertical scroll of all pages).
 - **Keyboard shortcuts** while the viewer is focused (click it or Tab to it):
@@ -842,7 +895,8 @@ interface RenderResult {
   type: DocType
   meta: RenderMeta            // { type, pageCount?, truncated? }
   pages?: HTMLElement[]       // page/slide/section elements, in order
-  bytes?: Uint8Array          // the exact bytes that were rendered
+  bytes?: Uint8Array          // the exact bytes that were rendered (not set for a PDF read in pieces, see getBytes)
+  getBytes?(): Promise<Uint8Array>             // the whole file; set when `bytes` is not (a PDF read in pieces), fetches what is missing
   filename?: string           // from the URL path / File.name, when known
   destroy(): void             // free listeners, engine resources, clear container
   // optional capabilities a renderer may implement (used by the viewer controller):
@@ -866,6 +920,8 @@ const view = await renderDocument({ container, source: 'https://cdn.example.com/
 const url = URL.createObjectURL(new Blob([view.bytes!], { type: 'application/pdf' }))
 // <a href={url} download={view.filename}> … URL.revokeObjectURL(url) when done
 ```
+
+A PDF opened from a URL is [read in pieces](#big-pdfs-from-a-url-range-loading) and does not hold the whole file, so `bytes` is `undefined` for it. Use `view.bytes ?? await view.getBytes?.()` to get the file in either case (`getBytes()` downloads only what is not in yet).
 
 Always call `destroy()` when you're done (the React wrapper does this for you):
 
@@ -1011,6 +1067,7 @@ interface RenderTuning {
     annotations?: boolean        // clickable links (URLs + internal jumps). Default true
     externalLinkTarget?: '_blank' | '_self' // Default '_blank'
     maxRenderedPages?: number    // memory cap on simultaneously rasterized pages. Default 12
+    rangeLoading?: boolean | { chunkSize?: number; autoFetch?: boolean } // open URL sources in pieces (HTTP Range). Default true
   }
   pptx?: {
     width?: number       // slide width in px. Default: container width (or 960)
@@ -1067,6 +1124,7 @@ interface RenderTuning {
 | `pdf.password` | — | Static password, or a callback that's asked again with `'incorrect'` after a wrong attempt. |
 | `pdf.annotations` | `true` | Set `false` to skip the link layer (URLs and internal jumps). |
 | `pdf.maxRenderedPages` | `12` | Lower on memory-constrained devices; pages beyond the cap are re-rendered when scrolled back. |
+| `pdf.rangeLoading` | `true` | A PDF behind a URL is fetched in pieces instead of whole. `false` to download it first; `{ chunkSize, autoFetch }` to tune. See [Big PDFs from a URL](#big-pdfs-from-a-url-range-loading). |
 | `pptx.width` / `pptx.height` | container / 16:9 | Force an exact slide size. |
 | `docx.ignoreLastRenderedPageBreak` | `true` | Set `false` for documents saved by MS Word to get pagination that matches Word's. |
 | `docx.renderComments` / `docx.renderChanges` | `false` | Show review comments / tracked changes. |
@@ -1215,6 +1273,8 @@ Warning codes currently emitted:
 | `pptx/empty-deck` | The presentation genuinely has no slides. |
 | `pdf/worker-fallback-cdn` | The bundled worker couldn't be loaded; the CDN copy of the same version is used. |
 | `pdf/fake-worker` | No worker could be loaded; pdf.js runs on the main thread (slow). Set `pdf.workerSrc` or enable `pdf.workerFallbackCdn`. |
+| `pdf/range-failed` | A PDF read [in pieces](#big-pdfs-from-a-url-range-loading) could not get a part it needed after it had opened (network failure, a server that stopped honouring `Range`, a changed file); the document is closed because nothing more can be shown. `details = { cause }`. While the document is still opening the same problem rejects `renderDocument` instead. |
+| `print/fetch-failed` / `download/fetch-failed` | The rest of a PDF read in pieces could not be fetched, so it was not printed / downloaded. |
 | `csv/truncated` | The row cap (`csv.maxRows`) cut the data; `details = { rows, total }`. |
 | `xlsx/truncated` | A sheet exceeded `xlsx.maxRows`; `details = { sheet, rows, total }`. |
 | `xlsx/hidden-cells` | A sheet has hidden rows or columns that aren't shown (see `xlsx.showHiddenCells`); `details = { sheet, rows, cols }`. |
@@ -1526,6 +1586,10 @@ import type { ViewerController, ViewerOptions } from 'omni-doc-viewer'
 ### "Setting up fake worker failed" / PDF never renders
 
 The pdf.js worker URL didn't serve JavaScript (usually a 404, or an SPA route that returns `index.html`). Check `onWarning` for `pdf/fake-worker` — its `details.reason` says what was wrong. Fixes, in order of preference: let your bundler emit the worker (Vite/webpack 5/Next.js do), host it yourself and set `pdf.workerSrc`, or enable `pdf.workerFallbackCdn`. See [The pdf.js worker](#the-pdfjs-worker-bundler-setup).
+
+### A big PDF still downloads completely before it shows
+
+Range loading only works when the server answers a `Range` request with `206` **and** the browser may read `Content-Range`. Open the Network tab: the first request should have a `Range: bytes=0-262143` request header and a `206` status. A `200` means the server ignores `Range` (or a proxy strips it); a `206` from another origin that the viewer still downloads in full means `Content-Range` is not exposed, see [CORS](#big-pdfs-from-a-url-range-loading). Also check that nothing compresses the PDF (`Content-Encoding`). `pdf.rangeLoading: false` turns the feature off.
 
 ### "The API version … does not match the Worker version"
 

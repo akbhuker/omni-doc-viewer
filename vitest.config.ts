@@ -1,5 +1,8 @@
 import { defineConfig } from 'vitest/config'
 import { playwright } from '@vitest/browser-playwright'
+// The explicit extension keeps Vite's native config loader happy; tsc only accepts it with allowImportingTsExtensions.
+// @ts-expect-error TS5097: importing a .ts file by its extension
+import { rangeServer } from './test/helpers/range-server.ts'
 
 /**
  * Browser test files that assert on timing (frame gaps, ms per scroll, wall-clock budgets). Vitest's browser mode
@@ -13,6 +16,8 @@ const PERF_FILES = [
   'test/browser/xlsx-worker.test.ts', // the page keeps painting while a big workbook opens (longest frame gap)
   'test/browser/xlsx-fontstyle.test.ts', // 100k x 10 styled sheet: scan and per-scroll cost
   'test/browser/xlsx-excel.test.ts', // 100k styled rows: per-scroll cost
+  'test/browser/pdf.range.test.ts', // 94 MB PDF fetched in pieces: many big transfers that would load the machine for the files running next to it
+  'test/browser/pdf.range.perf.test.ts', // 94 MB PDF: page 1 with range loading vs. a full download, as ratios
   'test/browser/archive-guard.test.ts', // zip bombs must be refused in under 1.5 s (failed at 11 s next to heavy files in WebKit)
 ]
 
@@ -89,6 +94,8 @@ export default defineConfig({
         },
       },
       {
+        // Serves the range-loading fixtures with chosen headers (test/helpers/range-server.ts).
+        plugins: [rangeServer()],
         test: {
           name: 'browser',
           include: ['test/browser/**/*.test.ts'],
@@ -99,6 +106,7 @@ export default defineConfig({
       },
       {
         // Timing-sensitive files, run alone and one at a time (see PERF_FILES). Same bounds as before: nothing is relaxed.
+        plugins: [rangeServer()],
         test: {
           name: 'browser-perf',
           include: PERF_FILES,

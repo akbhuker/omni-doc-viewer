@@ -1,12 +1,14 @@
 import { RenderError, type PdfPasswordReason, type Renderer } from '../../types'
 import { resolveMessages } from '../../messages'
 import { confine } from '../../contain'
+import { resolveRangeLoading } from '../../range'
 import { joinPages, pdfItemsText } from '../../text-extract'
 import { injectPdfLayerStyles } from './css'
 import { createLinkService } from './links'
 import { createPdfOutlineProvider } from './outline'
 import { createPdfSearchProvider } from './search'
 import { createPdfThumbnailProvider } from './thumbnails'
+import { createRangeTransport } from './range'
 import { assetUrlsFrom, configureWorker, workerBaseOf, cdnBaseFor } from './worker'
 
 export { setPdfWorkerSrc } from './worker'
@@ -25,7 +27,7 @@ async function loadPdfjs(legacy?: boolean): Promise<any> {
   return legacy ? import('pdfjs-dist/legacy/build/pdf.mjs') : import('pdfjs-dist')
 }
 
-export const render: Renderer = async ({ container, bytes, options, signal, warn }) => {
+export const render: Renderer = async ({ container, bytes, range, options, signal, warn }) => {
   const tuning = options.pdf ?? {}
   const messages = resolveMessages(options.messages)
   const pdfjs: any = await loadPdfjs(tuning.legacy)
@@ -54,9 +56,45 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
   const wantLinks = tuning.annotations !== false
   const maxRendered = Math.max(1, tuning.maxRenderedPages ?? 12)
 
+  // A big PDF behind a URL is read in pieces: `bytes` is then only its first part, and pdf.js asks for the rest
+  // (the index at the end, then the pages that are looked at) through our range transport.
+  let rangeFailure: ((err: Error) => void) | undefined
+  const rangeFailed = new Promise<never>((_, reject) => {
+    rangeFailure = reject
+  })
+  rangeFailed.catch(() => {}) // only read while the document is opening
+  let rangeTransport: ReturnType<typeof createRangeTransport> | undefined
+  let opened = false
+  let closeOnRangeFailure: () => void = () => {}
+  if (range) {
+    rangeTransport = createRangeTransport(pdfjs, range, bytes, {
+      signal,
+      onError: (err) => {
+        if (!opened) return rangeFailure?.(err)
+        // The document is open but a page needs bytes that cannot be fetched: nothing else can ever be read,
+        // so say so once and close it instead of leaving pages that wait forever.
+        warn({
+          code: 'pdf/range-failed',
+          message: `The rest of the PDF could not be fetched, so no further pages can be shown: ${err.message}`,
+          details: { cause: err },
+        })
+        closeOnRangeFailure()
+      },
+    })
+  }
+
+  const rangeConfig = range ? resolveRangeLoading(tuning) : undefined
   // pdf.js may transfer/detach the underlying buffer, so hand it a copy.
   const loadingTask = pdfjs.getDocument({
-    data: bytes.slice(),
+    ...(rangeTransport
+      ? {
+          range: rangeTransport.transport,
+          rangeChunkSize: rangeConfig?.chunkSize,
+          // We deliver ranges whole (never as a stream), and fetch only what is asked for unless told otherwise.
+          disableStream: true,
+          disableAutoFetch: rangeConfig?.autoFetch !== true,
+        }
+      : { data: bytes.slice() }),
     password: typeof password === 'string' ? password : undefined,
     cMapUrl: tuning.cMapUrl ?? assets?.cMapUrl,
     cMapPacked: true,
@@ -78,12 +116,34 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
     }
   }
 
+  closeOnRangeFailure = () => {
+    void loadingTask.destroy?.()
+  }
+
   let pdf: any
   try {
-    pdf = await loadingTask.promise
+    if (rangeTransport) {
+      // pdf.js is never told a range failed or the request was cancelled, so a load that is waiting on one must be
+      // ended here (below, by destroying the task) instead of waiting forever.
+      const aborted = new Promise<never>((_, reject) => {
+        const abort = () => reject(new DOMException('Aborted', 'AbortError'))
+        if (signal?.aborted) abort()
+        else signal?.addEventListener('abort', abort, { once: true })
+      })
+      aborted.catch(() => {})
+      pdf = await Promise.race([loadingTask.promise, rangeFailed, aborted])
+    } else {
+      pdf = await loadingTask.promise
+    }
   } catch (err) {
+    if (rangeTransport) {
+      rangeTransport.abort()
+      void loadingTask.destroy?.()
+      loadingTask.promise.catch(() => {})
+    }
     throw mapLoadError(err)
   }
+  opened = true
   if (signal?.aborted) {
     void loadingTask.destroy?.()
     throw new DOMException('Aborted', 'AbortError')
@@ -552,8 +612,11 @@ export const render: Renderer = async ({ container, bytes, options, signal, warn
         p.cleanup()
       }
     },
+    // Only a PDF read in pieces lacks `bytes`; pdf.js fetches whatever is still missing, then hands over the file.
+    getBytes: rangeTransport ? async () => (await pdf.getData()) as Uint8Array : undefined,
     destroy() {
       destroyed = true
+      rangeTransport?.abort()
       try {
         io?.disconnect()
         states.forEach((st) => st.resize?.disconnect())

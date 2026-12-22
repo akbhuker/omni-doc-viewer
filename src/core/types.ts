@@ -251,6 +251,30 @@ export interface PdfTuning {
    * viewport-based virtualization). Default `12`.
    */
   maxRenderedPages?: number
+  /**
+   * Open a PDF given as a URL by fetching only the byte ranges pdf.js needs (the first part, the index at the end of
+   * the file, then the pages you look at) instead of downloading the whole file first. On by default; it needs a
+   * server that answers `Range` requests (a 206 response with a readable `Content-Range`) and quietly falls back to
+   * a normal download when the server does not. `false` always downloads the whole file; an object tunes it, see
+   * {@link PdfRangeLoading}. Only URL strings use it: `File`, `Blob`, bytes, `Response` and `data:` sources are
+   * already in memory. While it is in use `RenderResult.bytes` is not set (see `RenderResult.getBytes()`).
+   */
+  rangeLoading?: boolean | PdfRangeLoading
+}
+
+/** Tuning for {@link PdfTuning.rangeLoading}. All optional. */
+export interface PdfRangeLoading {
+  /**
+   * Size in bytes of the first request and the unit of every later one (requests are rounded to it).
+   * Bigger means fewer round trips and more bytes per page; smaller the opposite. Default `262144` (256 KiB);
+   * values are kept between 16 KiB and 16 MiB.
+   */
+  chunkSize?: number
+  /**
+   * After the document has opened, keep downloading the rest of the file in the background (so later pages are
+   * instant) instead of only what you look at. Default `false`.
+   */
+  autoFetch?: boolean
 }
 
 /**
@@ -380,6 +404,12 @@ export interface RenderResult {
   bytes?: Uint8Array
   /** Best-effort filename (from the URL path or `File.name`), if known. */
   filename?: string
+  /**
+   * The whole file as bytes. Present when {@link RenderResult.bytes} is not: a PDF opened from a URL with range
+   * loading (see `PdfTuning.rangeLoading`) only holds the parts it has fetched, so this downloads whatever is still
+   * missing and resolves the complete file. Use `view.bytes ?? await view.getBytes?.()`.
+   */
+  getBytes?(): Promise<Uint8Array>
   destroy(): void
 
   // --- Optional capabilities a renderer may implement. The viewer controller
@@ -502,10 +532,27 @@ export interface OutlineProvider {
   goTo(item: OutlineItem): Promise<{ page: number; element?: Element }>
 }
 
+/**
+ * A document that is read from its URL piece by piece (see `PdfTuning.rangeLoading`). Only handed to the built-in
+ * PDF renderer, never to a renderer you register.
+ */
+export interface RangeSource {
+  /** The size of the whole file, from the server's `Content-Range`. */
+  total: number
+  /**
+   * Fetch bytes `begin` up to (not including) `end`. Resolves exactly `end - begin` bytes or rejects: a server that
+   * answers with anything else (no 206, another range, another size, a different file, a short or long body) is an error.
+   */
+  fetchRange(begin: number, end: number, signal?: AbortSignal): Promise<Uint8Array>
+}
+
 /** Normalized input handed to an individual renderer. */
 export interface RendererInput {
   container: HTMLElement
+  /** The document. With {@link RendererInput.range} set it is only the first part of the file. */
   bytes: Uint8Array
+  /** Set (for the built-in PDF renderer only) when `bytes` is the start of a file that is fetched on demand. */
+  range?: RangeSource
   /** The resolved document type this renderer was chosen for. */
   type: AnyDocType
   /** Filename hint, if the source carried one. */

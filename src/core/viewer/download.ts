@@ -1,6 +1,6 @@
 import { DEFAULT_MIME, defaultFilename } from '../mime'
 import { filenameFromUrl } from '../source'
-import { type AnyDocType, type DocSource } from '../types'
+import { type AnyDocType, type DocSource, type FetchOptions } from '../types'
 
 export { filenameFromUrl }
 
@@ -19,6 +19,20 @@ export interface ResolvedDocumentUrl {
   filename: string
   /** Call when done (revokes Blob URLs; no-op for plain URLs). */
   release(): void
+}
+
+/**
+ * Whether a plain link to the source URL gets the same file fetching it would: a same-origin URL (a cross-origin one
+ * ignores `download` and would navigate away) that needs no custom headers or credentials. Used for documents that
+ * are not held in memory (a PDF read in pieces), where the alternative is downloading the whole file into the page.
+ */
+export function canLinkToSource(source: DocSource | undefined, fetchOptions: FetchOptions | undefined): boolean {
+  if (typeof source !== 'string' || /^(data|blob):/i.test(source) || fetchOptions) return false
+  try {
+    return new URL(source, document.baseURI).origin === location.origin
+  } catch {
+    return false
+  }
 }
 
 function toBlob(input: DocumentBlobInput): Blob | undefined {

@@ -36,7 +36,7 @@ export { createHighlighter, type Highlighter } from './search/highlight'
 export { buildIndex, findMatches, type TextIndex, type IndexMatch } from './search/text-index'
 export { detect, detectFromExtension, detectFromBytes } from './detect'
 export { registerRenderer, unregisterRenderer, getRegisteredRenderers } from './registry'
-export { normalizeSource, decodeDataUrl, type NormalizeOptions, type NormalizedSource } from './source'
+export { normalizeSource, decodeDataUrl, type NormalizeOptions, type NormalizedSource, type RangeRequest } from './source'
 export { docTypeFromMime } from './mime'
 export { ensureStyles, setStyleNonce, getInjectedCss } from './styles'
 export { applyTheme, THEME_CSS, type Theme } from './theme'
@@ -72,6 +72,8 @@ export {
   type CsvTuning,
   type XlsxTuning,
   type PdfTuning,
+  type PdfRangeLoading,
+  type RangeSource,
   type PdfPasswordProvider,
   type PdfPasswordReason,
   type RenderOptions,

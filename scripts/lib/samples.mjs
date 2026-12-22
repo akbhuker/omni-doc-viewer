@@ -934,3 +934,43 @@ export async function makeLargePptx({ slides = 200, chartEvery = 4, distinctImag
   const raw = await pptx.write({ outputType: 'nodebuffer' })
   return sanitizePptx(raw)
 }
+
+/**
+ * A big PDF for range-loading tests (built with pdf-lib): `pages` pages, each with a line of text and one
+ * uncompressed noise image, so the file is ~`pages * width * height * 3` bytes (about 94 MB by default) and
+ * cannot shrink. Not linearized: the index is at the end, as in most real files.
+ */
+export async function makeBigPdf({ pages = 40, width = 1024, height = 768 } = {}) {
+  const { PDFDocument, StandardFonts, pushGraphicsState, popGraphicsState, concatTransformationMatrix, drawObject } =
+    await import('pdf-lib')
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const ctx = doc.context
+  const pixels = new Uint8Array(width * height * 3)
+  const words = new Uint32Array(pixels.buffer, 0, Math.floor(pixels.length / 4))
+  let x = 2463534242
+  for (let i = 1; i <= pages; i++) {
+    // xorshift32: cheap noise that no compressor can shrink, different on every page.
+    for (let j = 0; j < words.length; j++) {
+      x ^= x << 13
+      x ^= x >>> 17
+      x ^= x << 5
+      words[j] = x >>> 0
+    }
+    const image = ctx.register(
+      ctx.stream(pixels.slice(), {
+        Type: 'XObject',
+        Subtype: 'Image',
+        Width: width,
+        Height: height,
+        ColorSpace: 'DeviceRGB',
+        BitsPerComponent: 8,
+      }),
+    )
+    const page = doc.addPage([612, 792])
+    const key = page.node.newXObject('Noise', image)
+    page.drawText(`Range page ${i} of ${pages}`, { x: 72, y: 740, size: 24, font })
+    page.pushOperators(pushGraphicsState(), concatTransformationMatrix(468, 0, 0, 351, 72, 300), drawObject(key), popGraphicsState())
+  }
+  return doc.save()
+}

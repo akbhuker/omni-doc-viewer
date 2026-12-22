@@ -1,22 +1,47 @@
 import {
+  createRangeSource,
+  discard,
+  fetchUrl,
+  hasContentEncoding,
+  parseContentRange,
+  readExactly,
+} from './range'
+import {
   type Base64Source,
   type DocSource,
   type FetchOptions,
   type ProgressCallback,
+  type RangeSource,
 } from './types'
 
 export interface NormalizedSource {
+  /** The document. With `range` set, only its first part. */
   bytes: Uint8Array
   /** Best-effort filename for extension-based detection, if known. */
   filename?: string
   /** MIME type hint (Content-Type / data: URL / Blob.type), if specific. */
   mime?: string
+  /** Set when only the first part of the file was fetched and the rest can be fetched on demand. */
+  range?: RangeSource
+}
+
+/** Ask {@link normalizeSource} to try reading a URL in pieces. */
+export interface RangeRequest {
+  /** Size of the first request, in bytes. */
+  chunkSize: number
+  /**
+   * Called with the first part when the server supports ranges and the file is bigger than that part. Return `true`
+   * to read the rest on demand (the result carries `range`); `false` downloads the whole file as usual.
+   */
+  accept(first: { bytes: Uint8Array; filename?: string; mime?: string }): boolean
 }
 
 export interface NormalizeOptions {
   signal?: AbortSignal
   fetchOptions?: FetchOptions
   onProgress?: ProgressCallback
+  /** URL strings only: probe with a `Range` request (see {@link RangeRequest}). */
+  range?: RangeRequest
 }
 
 /** Filename from a URL path (query/hash stripped), or undefined. */
@@ -137,6 +162,13 @@ async function readBody(
   return out
 }
 
+function hintsFrom(res: Response, url: string | undefined): { filename?: string; mime?: string } {
+  const filename =
+    filenameFromContentDisposition(res.headers.get('content-disposition')) ??
+    (url ? filenameFromUrl(url) : res.url ? filenameFromUrl(res.url) : undefined)
+  return { filename, mime: specificMime(res.headers.get('content-type')) }
+}
+
 async function fromResponse(
   res: Response,
   url: string | undefined,
@@ -148,10 +180,56 @@ async function fromResponse(
     )
   }
   const bytes = await readBody(res, opts.onProgress, opts.signal)
-  const filename =
-    filenameFromContentDisposition(res.headers.get('content-disposition')) ??
-    (url ? filenameFromUrl(url) : res.url ? filenameFromUrl(res.url) : undefined)
-  return { bytes, filename, mime: specificMime(res.headers.get('content-type')) }
+  return { bytes, ...hintsFrom(res, url) }
+}
+
+/**
+ * Fetch a URL with ONE request that also asks for its first `chunkSize` bytes (`Range`).
+ *
+ * - 200 (the server ignores `Range`, or the browser hides what we need across origins): the very same response is
+ *   read to the end, exactly like a plain fetch, with progress.
+ * - 206 with a readable `Content-Range` (and no content encoding): the first part is in hand and the size is known.
+ *   If that is the whole file we are done; otherwise `range.accept()` says whether to read the rest on demand.
+ * - 206 that cannot be trusted (no or odd `Content-Range`, encoded, short body) and 416: fetched again as a plain request.
+ */
+async function fetchProbing(url: string, opts: NormalizeOptions, req: RangeRequest): Promise<NormalizedSource> {
+  const { signal, fetchOptions, onProgress } = opts
+  const plain = async (): Promise<NormalizedSource> => fromResponse(await fetchUrl(url, fetchOptions, signal), url, opts)
+
+  const res = await fetchUrl(url, fetchOptions, signal, `bytes=0-${req.chunkSize - 1}`)
+  if (res.status !== 206) {
+    if (res.status === 416) {
+      await discard(res)
+      return plain()
+    }
+    return fromResponse(res, url, opts)
+  }
+
+  const cr = parseContentRange(res.headers.get('content-range'))
+  if (!cr || cr.start !== 0 || cr.total === undefined || hasContentEncoding(res) || (cr.end + 1 < cr.total && cr.end + 1 > req.chunkSize)) {
+    await discard(res)
+    return plain()
+  }
+  let bytes: Uint8Array
+  try {
+    bytes = await readExactly(res, cr.end + 1, signal)
+  } catch (err) {
+    if (signal?.aborted) throw err
+    return plain()
+  }
+  const { filename, mime } = hintsFrom(res, url)
+  onProgress?.(bytes.byteLength, cr.total)
+  if (bytes.byteLength === cr.total) return { bytes, filename, mime }
+  if (!req.accept({ bytes, filename, mime })) return plain()
+  const range = createRangeSource({
+    url,
+    total: cr.total,
+    etag: res.headers.get('etag'),
+    fetched: bytes.byteLength,
+    fetchOptions,
+    onProgress,
+  })
+  return { bytes, filename, mime, range }
 }
 
 function isBase64Source(x: unknown): x is Base64Source {
@@ -181,12 +259,8 @@ export async function normalizeSource(
       onProgress?.(decoded.bytes.byteLength, decoded.bytes.byteLength)
       return decoded
     }
-    const init =
-      typeof opts.fetchOptions === 'function'
-        ? await opts.fetchOptions(source)
-        : opts.fetchOptions
-    // Our signal always wins so cancellation stays under the library's control.
-    const res = await fetch(source, { ...init, signal })
+    if (opts.range) return fetchProbing(source, opts, opts.range)
+    const res = await fetchUrl(source, opts.fetchOptions, signal)
     return fromResponse(res, source, opts)
   }
 
